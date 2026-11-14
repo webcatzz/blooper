@@ -104,7 +104,7 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
                         .x = x + widthFromTicks(note.first_tick),
                         .y = inner_y + @as(i32, @trunc((max_pitch - note.pitch) * pitch_height)),
                         .w = widthFromTicks(note.last_tick - note.first_tick),
-                        .h = @trunc(pitch_height),
+                        .h = @ceil(pitch_height),
                     });
 
             try ui.unclip();
