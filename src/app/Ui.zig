@@ -130,23 +130,30 @@ pub fn clear(
 /// Splits the working rectangle at the given position along the given axis.
 ///
 /// Call `next` to move to the next half of the split.
-pub fn split(self: *Ui, comptime axis: math.Axis, pos: i32) !void {
-    var next_rect = self.rect;
+pub fn split(
+    self: *Ui,
+    comptime axis: math.Axis,
+    pos: i32,
+) !void {
+    try self.rect_queue.append(self.queue.gpa, switch (axis) {
+        .x => .{
+            .x = self.rect.x + pos,
+            .y = self.rect.y,
+            .w = self.rect.w - pos,
+            .h = self.rect.h,
+        },
+        .y => .{
+            .x = self.rect.x,
+            .y = self.rect.y + pos,
+            .w = self.rect.w,
+            .h = self.rect.h - pos,
+        },
+    });
 
     switch (axis) {
-        .x => {
-            self.rect.w = pos;
-            next_rect.x += pos;
-            next_rect.w -= pos;
-        },
-        .y => {
-            self.rect.h = pos;
-            next_rect.y += pos;
-            next_rect.h -= pos;
-        },
+        .x => self.rect.w = pos,
+        .y => self.rect.h = pos,
     }
-
-    try self.rect_queue.append(self.queue.gpa, next_rect);
 }
 
 /// Moves to the next working rectangle.
@@ -182,7 +189,7 @@ pub fn addIconButton(self: *Ui, icon: render.Sprite, callback: Callback) !void {
 
     const spr: render.Sprite = if (!rect.contains(self.input.cur_pos))
         .button
-    else if (self.input.wasJustActivated(.accept))
+    else if (self.input.isActive(.accept))
         .button_active
     else
         .button_hovered;

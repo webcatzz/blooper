@@ -2,6 +2,7 @@
 
 const Ctx = @import("../Ctx.zig");
 const math = @import("../core/math.zig");
+const render = @import("../core/render.zig");
 const Track = @import("../../synth/Track.zig");
 const Ui = @import("../Ui.zig");
 
@@ -14,8 +15,10 @@ sel: Selection = .none,
 
 /// The width used to represent a tick, in pixels.
 const tick_width = 0.5;
-/// The height used to represent a channel, in pixels.
-const chan_height = 32;
+/// The height of a channel, in pixels.
+const chan_h = 16;
+/// The width of a channel's tab, in pixels.
+const chan_tab_w = 12;
 /// The maximum distance from the horizontal edges of a section that, when
 /// receiving input, will begin resizing the section rather than moving it.
 const sect_edge_width = 2;
@@ -58,23 +61,53 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
     );
 
     try ui.inset();
+    try ui.flag(.{
+        .x = ui.rect.x + chan_tab_w,
+        .y = ui.rect.y,
+        .w = ui.rect.w - chan_tab_w,
+        .h = ui.rect.h,
+    }, .wrapCtx(@constCast(self), respond));
     try ui.clip(ui.rect);
-    try ui.flag(ui.rect, .wrapCtx(@constCast(self), respond));
 
-    const min_chan_i: u16 = @trunc(self.scroll.y / chan_height);
-    const max_chan_i = @min(min_chan_i + @as(u16, @intCast(@divTrunc(ui.rect.h, chan_height))) + 1, ctx.edit.track.channels.len);
+    const min_chan_i: u16 = @trunc(self.scroll.y / chan_h);
+    const max_chan_i = @min(min_chan_i + @as(u16, @intCast(@divTrunc(ui.rect.h, chan_h))) + 1, ctx.edit.track.channels.len);
+
+    const rect = ui.rect;
 
     for (ctx.edit.track.channels[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i| {
+        const y = self.yFromChannel(@intCast(chan_i), rect.y);
+
+        // Draws channel tab
+
+        const tab_rect: math.Rect(i32) = .{
+            .x = rect.x,
+            .y = y,
+            .w = chan_tab_w,
+            .h = chan_h,
+        };
+
+        try ui.queue.drawSprite9Patch(.chan_tab, tab_rect);
+        try ui.queue.drawSprite(.chan_icon_note, tab_rect.pos().add(tab_rect.size().sub(render.Sprite.info.get(.chan_icon_note).rect.size().coerce(i32)).divTrunc(.all(2))));
+        try ui.flag(tab_rect, .noop);
+
+        // Draws sections
+
+        try ui.clip(.{
+            .x = rect.x + chan_tab_w,
+            .y = y,
+            .w = rect.w - chan_tab_w,
+            .h = chan_h,
+        });
+
         for (chan.sections) |sect| {
-            const x = self.xFromTick(sect.first_tick, ui.rect.x);
-            const y = self.yFromChannel(@intCast(chan_i), ui.rect.y);
+            const x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x);
             const sect_w = widthFromTicks(sect.last_tick - sect.first_tick);
 
             try ui.queue.drawSprite9Patch(.sect_red, .{
                 .x = x,
                 .y = y,
                 .w = sect_w,
-                .h = chan_height,
+                .h = chan_h,
             });
 
             const notes = ctx.edit.track.patterns[sect.pat_i].notes;
@@ -88,8 +121,8 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
             }
 
             const inner_y = y + 3;
-            const inner_h = chan_height - 6;
-            const pitch_height = inner_h / @as(f32, max_pitch - min_pitch + 1);
+            const inner_h = chan_h - 6;
+            const pitch_height = inner_h / (@as(f32, max_pitch - min_pitch) + 1);
 
             try ui.clip(.{
                 .x = x,
@@ -109,7 +142,11 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
 
             try ui.unclip();
         }
+
+        try ui.unclip();
     }
+
+    // Draws selection outline
 
     switch (self.sel) {
         .none => {},
@@ -117,20 +154,22 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
         .sect, .sect_start, .sect_end => |coords| {
             const sect = ctx.edit.track.channels[coords.chan_i].sections[coords.sect_i];
             try ui.queue.drawSprite9Patch(.outline, .{
-                .x = self.xFromTick(sect.first_tick, ui.rect.x) - 2,
-                .y = self.yFromChannel(coords.chan_i, ui.rect.y) - 2,
+                .x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x) - 2,
+                .y = self.yFromChannel(coords.chan_i, rect.y) - 2,
                 .w = widthFromTicks(sect.last_tick - sect.first_tick) + 4,
-                .h = chan_height + 4,
+                .h = chan_h + 4,
             });
         },
     }
 
+    // Draws playhead
+
     if (ctx.is_playing)
         try ui.queue.drawSpriteStretch(.playhead, .{
-            .x = self.xFromTick(ctx.synth.tick, ui.rect.x),
-            .y = ui.rect.y,
+            .x = chan_tab_w + self.xFromTick(ctx.synth.tick, rect.x),
+            .y = rect.y,
             .w = 3,
-            .h = ui.rect.h,
+            .h = rect.h,
         });
 
     try ui.unclip();
@@ -240,7 +279,7 @@ fn fullW(track: Track) i32 {
 
 /// Returns the full height of a timeline displaying the given track.
 fn fullH(track: Track) i32 {
-    return @as(i32, @intCast(track.channels.len)) * chan_height;
+    return @as(i32, @intCast(track.channels.len)) * chan_h;
 }
 
 /// Returns the cursor target at the given position.
@@ -289,10 +328,10 @@ fn xFromTick(self: Timeline, tick: u64, rect_x: i32) i32 {
 
 /// Returns the pitch at the given y-coordinate.
 fn channelFromY(self: Timeline, y: i32, rect_y: i32) u16 {
-    return @truncate(@max(y - rect_y + @as(i32, @trunc(self.scroll.y)), 0) / chan_height);
+    return @truncate(@max(y - rect_y + @as(i32, @trunc(self.scroll.y)), 0) / chan_h);
 }
 
 /// Returns the y-coordinate of the given pitch.
 fn yFromChannel(self: Timeline, chan_i: u16, rect_y: i32) i32 {
-    return rect_y - @as(i32, @trunc(self.scroll.y)) + @as(i32, chan_i) * chan_height;
+    return rect_y - @as(i32, @trunc(self.scroll.y)) + @as(i32, chan_i) * chan_h;
 }

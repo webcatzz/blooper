@@ -326,6 +326,8 @@ pub const Queue = struct {
 /// the same order as their corresponding characters so that converting from one
 /// to the other can be optimized.
 pub const Sprite = enum {
+    blank,
+
     panel,
     panel_inset,
     panel_ticks_v,
@@ -366,6 +368,8 @@ pub const Sprite = enum {
     sect_note_green,
     sect_note_blue,
     sect_note_purple,
+    chan_tab,
+    chan_icon_note,
     playhead,
     outline,
 
