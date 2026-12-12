@@ -3,17 +3,17 @@
 const action = @import("action.zig");
 const Edit = @import("Edit.zig");
 const std = @import("std");
-const Synth = @import("../synth/Synth.zig");
+const synth_mod = @import("synth");
 
 const Ctx = @This();
 
 /// The currently edited track.
 edit: Edit,
 /// The current input state.
-input: action.Map = .{},
+input: action.State = .{},
 
 /// A synthesizer used to play tracks.
-synth: Synth = .{},
+synth: synth_mod.Synth = .{},
 /// If `true`, `synth` should play the track in `edit`.
 is_playing: bool = false,
 

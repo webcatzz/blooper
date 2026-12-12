@@ -1,14 +1,14 @@
 //! An editable track.
 
 const std = @import("std");
-const Track = @import("../synth/Track.zig");
+const synth = @import("synth");
 
 const Edit = @This();
 
 /// The track data.
 ///
 /// Backed by allocated buffers.
-track: Track,
+track: synth.Track,
 
 /// The capacity of the backing buffer used to store channels.
 chan_cap: usize = 0,
@@ -18,6 +18,8 @@ chan_cap: usize = 0,
 sect_caps: []usize = &.{},
 /// The capacity of the backing buffer used to store patterns.
 pat_cap: usize = 0,
+/// The free slots in the pattern buffer.
+free_pats: std.SinglyLinkedList = .{ .first = null },
 /// The capacities of the backing buffers used to store notes.
 ///
 /// Of length `pat_cap`.
@@ -33,16 +35,16 @@ gpa: std.mem.Allocator,
 
 /// A discrete change in a track.
 pub const Change = union(enum) {
-    insert_chan: struct { chan_i: u16, chan: Track.Channel },
+    insert_chan: struct { chan_i: u16, chan: synth.Track.Channel },
     remove_chan: struct { chan_i: u16 },
 
-    insert_sect: struct { chan_i: u16, sect: Track.Section },
+    insert_sect: struct { chan_i: u16, sect: synth.Track.Section },
     remove_sect: struct { chan_i: u16, sect_i: u16 },
 
-    insert_pat: struct { pat_i: u16, pat: Track.Pattern },
+    insert_pat: struct { pat_i: u16, pat: synth.Track.Pattern },
     remove_pat: struct { pat_i: u16 },
 
-    insert_note: struct { pat_i: u16, note: Track.Note },
+    insert_note: struct { pat_i: u16, note: synth.Track.Note },
     remove_note: struct { pat_i: u16, note_i: u16 },
     set_note_first_tick: struct { pat_i: u16, note_i: u16, first_tick: u16 },
     set_note_last_tick: struct { pat_i: u16, note_i: u16, last_tick: u16 },
@@ -52,7 +54,7 @@ pub const Change = union(enum) {
 
 /// Options for inserting a channel.
 const ChannelOptions = struct {
-    instrument: Track.Instrument,
+    instrument: synth.Track.Instrument,
 };
 
 /// Returns a new edit.
@@ -106,9 +108,9 @@ pub fn insertChannel(self: *Edit, chan_i: u16, opts: ChannelOptions) !void {
     if (self.track.channels.len >= self.chan_cap) {
         const old_cap = self.chan_cap;
 
-        const chan_buf: []Track.Channel = try self.gpa.realloc(
+        const chan_buf: []synth.Track.Channel = try self.gpa.realloc(
             self.track.channels.ptr[0..self.chan_cap],
-            std.ArrayList(Track.Channel).growCapacity(old_cap + 1),
+            std.ArrayList(synth.Track.Channel).growCapacity(old_cap + 1),
         );
         self.track.channels.ptr = chan_buf.ptr;
         self.chan_cap = chan_buf.len;
@@ -118,7 +120,7 @@ pub fn insertChannel(self: *Edit, chan_i: u16, opts: ChannelOptions) !void {
     }
 
     self.track.channels.len += 1;
-    sliceInsert(Track.Channel, self.track.channels, chan_i, .{
+    sliceInsert(synth.Track.Channel, self.track.channels, chan_i, .{
         .instrument = opts.instrument,
         .sections = &.{},
     });
@@ -126,7 +128,7 @@ pub fn insertChannel(self: *Edit, chan_i: u16, opts: ChannelOptions) !void {
 
 /// Inserts the given section into the channel with the given index. Returns the
 /// new index of the section.
-pub fn insertSection(self: *Edit, chan_i: u16, sect: Track.Section) !u16 {
+pub fn insertSection(self: *Edit, chan_i: u16, sect: synth.Track.Section) !u16 {
     if (self.track.channels[chan_i].sections.len >= std.math.maxInt(u16) - 1) {
         @branchHint(.cold);
         return error.IndexOverflow;
@@ -135,9 +137,9 @@ pub fn insertSection(self: *Edit, chan_i: u16, sect: Track.Section) !u16 {
     if (self.track.channels[chan_i].sections.len >= self.sect_caps[chan_i]) {
         const old_cap = self.sect_caps[chan_i];
 
-        const sect_buf: []Track.Section = try self.gpa.realloc(
+        const sect_buf: []synth.Track.Section = try self.gpa.realloc(
             self.track.channels[chan_i].sections.ptr[0..old_cap],
-            std.ArrayList(Track.Section).growCapacity(old_cap + 1),
+            std.ArrayList(synth.Track.Section).growCapacity(old_cap + 1),
         );
         self.track.channels[chan_i].sections.ptr = sect_buf.ptr;
         self.sect_caps[chan_i] = sect_buf.len;
@@ -169,7 +171,7 @@ pub fn insertPattern(self: *Edit) !u16 {
 
         const pat_buf = try self.gpa.realloc(
             self.track.patterns.ptr[0..old_cap],
-            std.ArrayList(Track.Channel).growCapacity(old_cap + 1),
+            std.ArrayList(synth.Track.Channel).growCapacity(old_cap + 1),
         );
         self.track.patterns.ptr = pat_buf.ptr;
         self.pat_cap = pat_buf.len;
@@ -180,13 +182,13 @@ pub fn insertPattern(self: *Edit) !u16 {
 
     const idx: u16 = @intCast(self.track.patterns.len);
     self.track.patterns.len += 1;
-    sliceInsert(Track.Pattern, self.track.patterns, idx, .{});
+    sliceInsert(synth.Track.Pattern, self.track.patterns, idx, .{});
     return idx;
 }
 
 /// Inserts the given note into the pattern with the given index. Returns the
 /// new index of the note.
-pub fn insertNote(self: *Edit, pat_i: u16, note: Track.Note) !u16 {
+pub fn insertNote(self: *Edit, pat_i: u16, note: synth.Track.Note) !u16 {
     if (self.track.patterns[pat_i].notes.len >= std.math.maxInt(u16) - 1) {
         @branchHint(.cold);
         return error.IndexOverflow;
@@ -195,9 +197,9 @@ pub fn insertNote(self: *Edit, pat_i: u16, note: Track.Note) !u16 {
     if (self.track.patterns[pat_i].notes.len >= self.note_caps[pat_i]) {
         const old_cap = self.note_caps[pat_i];
 
-        const note_buf: []Track.Note = try self.gpa.realloc(
+        const note_buf: []synth.Track.Note = try self.gpa.realloc(
             self.track.patterns[pat_i].notes.ptr[0..old_cap],
-            std.ArrayList(Track.Note).growCapacity(old_cap + 1),
+            std.ArrayList(synth.Track.Note).growCapacity(old_cap + 1),
         );
         self.track.patterns[pat_i].notes.ptr = note_buf.ptr;
         self.note_caps[pat_i] = note_buf.len;

@@ -2,6 +2,7 @@
 
 const builtin = @import("builtin");
 const input = @import("input.zig");
+const opts = @import("opts");
 const render = @import("render.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -23,16 +24,33 @@ var _init: std.process.Init.Minimal = undefined;
 var safe_allocator: std.heap.SafeAllocator = undefined;
 /// The IO implementation used by the app.
 var threaded_io: std.Io.Threaded = undefined;
+/// If `true`, debug UI should be processed.
+///
+/// This variable only has an effect if the program is compiled with
+/// `-Ddev=true` (default in `.debug` builds).
+var enable_dbg_ui: bool = true;
 
 /// Runs the application defined by `T`.
 ///
 /// `T` should fulfill the following interface:
 ///
 /// ```
+/// // Initializes the application.
 /// fn init(std.mem.Allocator, std.Io) !T
+/// // Deinitializes the application.
 /// fn deinit(*T) void
+/// // Updates the application over time.
 /// fn iter(*T) !void
+/// // Updates the application in response to an event.
 /// fn respond(*T, comptime event_type: input.event.Type, input.event.of(event_type)) !void
+/// ```
+///
+/// If compiling with `-Ddev=true` (default in `.debug` builds), `T` should also
+/// fulfill the following interface:
+///
+/// ```
+/// // Processes debug UI.
+/// fn iterDebugUi(*T) !void
 /// ```
 ///
 /// This function should not be called while another instance is still running.
@@ -43,7 +61,7 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
         var state: T = undefined;
 
         fn sokolInit() callconv(.c) void {
-            // Chooses allocator (emulates behavior of `std.start`)
+            // Selects allocator (emulates behavior of `std.start`)
 
             const gpa = if (use_safe_allocator) init: {
                 safe_allocator = .init(std.heap.page_allocator, .{});
@@ -55,7 +73,7 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
             else if (!builtin.single_threaded)
                 std.heap.smp_allocator
             else
-                unreachable;
+                @compileError("Failed to select allocator");
 
             // Initializes IO
 
@@ -73,11 +91,19 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
             if (!sokol.gfx.isvalid())
                 std.log.scoped(.sokol).err("Failed to initialize Sokol graphics backend", .{});
 
-            sokol.audio.setup(.{
-                .logger = .{ .func = sokol.log.func },
-            });
-            if (!sokol.audio.isvalid())
-                std.log.scoped(.sokol).err("Failed to initialize Sokol audio backend", .{});
+            // sokol.audio.setup(.{
+            //     .logger = .{ .func = sokol.log.func },
+            // });
+            // if (!sokol.audio.isvalid())
+            //     std.log.scoped(.sokol).err("Failed to initialize Sokol audio backend", .{});
+
+            if (opts.dev) {
+                sokol.appimgui.setup();
+                sokol.gfximgui.setup(.{});
+                sokol.imgui.setup(.{
+                    .logger = .{ .func = sokol.log.func },
+                });
+            }
 
             // Initializes app
 
@@ -91,7 +117,14 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
 
         fn sokolCleanup() callconv(.c) void {
             state.deinit();
-            sokol.audio.shutdown();
+
+            if (opts.dev) {
+                sokol.imgui.shutdown();
+                sokol.gfximgui.shutdown();
+                sokol.appimgui.shutdown();
+            }
+
+            // sokol.audio.shutdown();
             sokol.gfx.shutdown();
 
             threaded_io.deinit();
@@ -100,6 +133,27 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
         }
 
         fn sokolFrame() callconv(.c) void {
+            if (isDebugUiEnabled()) {
+                sokol.imgui.newFrame(.{
+                    .width = sokol.app.width(),
+                    .height = sokol.app.height(),
+                    .delta_time = sokol.app.frameDuration(),
+                    .dpi_scale = sokol.app.dpiScale(),
+                });
+                sokol.appimgui.trackFrame();
+
+                state.iterDebugUi() catch {
+                    if (@errorReturnTrace()) |trace|
+                        std.debug.dumpErrorReturnTrace(trace);
+                    sokol.app.quit();
+                    return;
+                };
+
+                sokol.gfximgui.draw();
+                sokol.appimgui.draw();
+                sokol.imgui.flush();
+            }
+
             state.iter() catch {
                 if (@errorReturnTrace()) |trace|
                     std.debug.dumpErrorReturnTrace(trace);
@@ -109,6 +163,19 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
         }
 
         fn sokolEvent(event: [*c]const sokol.app.Event) callconv(.c) void {
+            if (opts.dev) {
+                if (event.*.type == .KEY_DOWN and
+                    !event.*.key_repeat and
+                    event.*.key_code == .GRAVE_ACCENT)
+                    enable_dbg_ui = !enable_dbg_ui;
+
+                if (enable_dbg_ui) {
+                    sokol.appimgui.trackEvent(event.*);
+                    if (sokol.imgui.handleEvent(event.*))
+                        return;
+                }
+            }
+
             (switch (event.*.type) {
                 .KEY_DOWN => if (!event.*.key_repeat) state.respond(.button, .{
                     .button = buttonFromSokolKeycode(event.*.key_code) orelse return,
@@ -159,7 +226,7 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
     };
 
     sokol.app.run(.{
-        .window_title = "blooper",
+        .window_title = "city",
         .width = 800,
         .height = 600,
         .init_cb = impl.sokolInit,
@@ -173,6 +240,11 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
 /// Exits the currently running main loop.
 pub fn quit() void {
     sokol.app.quit();
+}
+
+/// Returns `true` if debug UI should be processed.
+pub fn isDebugUiEnabled() bool {
+    return opts.dev and enable_dbg_ui;
 }
 
 /// Returns the button ID corresponding to the given Sokol keycode, or `null`.

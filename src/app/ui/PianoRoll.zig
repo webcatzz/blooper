@@ -1,16 +1,15 @@
 //! Allows editing a pattern in a track.
 
 const Ctx = @import("../Ctx.zig");
-const math = @import("../core/math.zig");
-const pitch_util = @import("../../synth/pitch.zig");
+const math = @import("math");
 const std = @import("std");
-const Track = @import("../../synth/Track.zig");
+const synth = @import("synth");
 const Ui = @import("../Ui.zig");
 
 const PianoRoll = @This();
 
 /// The current scroll amount.
-scroll: math.Vec2(f32) = .{ .x = 0, .y = pitch_util.c4 * pitch_height },
+scroll: math.Vec2(f32) = .{ .x = 0, .y = synth.pitch.c4 * pitch_height },
 /// The current user selection.
 sel: Selection = .none,
 /// The index of the current pattern.
@@ -62,7 +61,6 @@ pub fn draw(self: *const PianoRoll, ctx: Ctx, ui: *Ui) !void {
         .wrapCtx(@constCast(self), respondVScrollbar),
         .wrapCtx(@constCast(self), respondHScrollbar),
     );
-
     try ui.inset();
     try ui.clip(ui.rect);
     try ui.flag(ui.rect, .wrapCtx(@constCast(self), respond));
@@ -80,7 +78,7 @@ pub fn draw(self: *const PianoRoll, ctx: Ctx, ui: *Ui) !void {
 
         var name_buf: [4]u8 = undefined;
         try ui.queue.drawText(
-            pitch_util.name(pitch, &name_buf),
+            synth.pitch.name(pitch, &name_buf),
             .{ .x = ui.rect.x, .y = pitch_y },
         );
     }
@@ -194,7 +192,7 @@ fn respondHScrollbar(self: *PianoRoll, ctx: *Ctx, rect: math.Rect(i32)) !void {
 }
 
 /// Returns the full width of a piano roll displaying the given pattern.
-fn fullW(pattern: Track.Pattern) i32 {
+fn fullW(pattern: synth.Track.Pattern) i32 {
     var last_tick: u64 = 0;
     for (pattern.notes) |note|
         last_tick = @max(last_tick, note.last_tick);
@@ -203,7 +201,7 @@ fn fullW(pattern: Track.Pattern) i32 {
 }
 
 /// Returns the cursor target at the given position.
-fn pick(self: PianoRoll, pat: Track.Pattern, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
+fn pick(self: PianoRoll, pat: synth.Track.Pattern, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
     const tick = self.tickFromX(pos.x, off.x);
     const pitch = self.pitchFromY(pos.y, off.y);
 

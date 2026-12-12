@@ -1,9 +1,9 @@
 //! Allows editing a track's channels and sections.
 
+const core = @import("core");
 const Ctx = @import("../Ctx.zig");
-const math = @import("../core/math.zig");
-const render = @import("../core/render.zig");
-const Track = @import("../../synth/Track.zig");
+const math = @import("math");
+const synth = @import("synth");
 const Ui = @import("../Ui.zig");
 
 const Timeline = @This();
@@ -87,7 +87,7 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
         };
 
         try ui.queue.drawSprite9Patch(.chan_tab, tab_rect);
-        try ui.queue.drawSprite(.chan_icon_note, tab_rect.pos().add(tab_rect.size().sub(render.Sprite.info.get(.chan_icon_note).rect.size().coerce(i32)).divTrunc(.all(2))));
+        try ui.queue.drawSprite(.chan_icon_note, tab_rect.pos().add(tab_rect.size().sub(core.render.Sprite.info.get(.chan_icon_note).rect.size().coerce(i32)).divTrunc(.all(2))));
         try ui.flag(tab_rect, .noop);
 
         // Draws sections
@@ -267,7 +267,7 @@ fn respondPlayButton(_: *void, ctx: *Ctx, _: math.Rect(i32)) !void {
 }
 
 /// Returns the full width of a timeline displaying the given track.
-fn fullW(track: Track) i32 {
+fn fullW(track: synth.Track) i32 {
     var last_tick: u64 = 0;
     for (track.channels) |chan| {
         for (chan.sections) |sect|
@@ -278,12 +278,12 @@ fn fullW(track: Track) i32 {
 }
 
 /// Returns the full height of a timeline displaying the given track.
-fn fullH(track: Track) i32 {
+fn fullH(track: synth.Track) i32 {
     return @as(i32, @intCast(track.channels.len)) * chan_h;
 }
 
 /// Returns the cursor target at the given position.
-fn pick(self: Timeline, track: Track, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
+fn pick(self: Timeline, track: synth.Track, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
     const tick = self.tickFromX(pos.x, off.x);
     const chan_i = self.channelFromY(pos.y, off.y);
 

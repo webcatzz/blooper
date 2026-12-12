@@ -10,9 +10,9 @@
 
 const action = @import("action.zig");
 const builtin = @import("builtin");
+const core = @import("core");
 const Ctx = @import("Ctx.zig");
-const math = @import("core/math.zig");
-const render = @import("core/render.zig");
+const math = @import("math");
 const std = @import("std");
 const Timeline = @import("ui/Timeline.zig");
 
@@ -29,9 +29,9 @@ clip_stack: std.ArrayList(math.Rect(i32)) = .empty,
 regions: std.MultiArrayList(Region) = .empty,
 
 /// The current input state.
-input: *action.Map = undefined,
+input: *action.State = undefined,
 /// A queue of instructions for rendering the UI.
-queue: *render.Queue = undefined,
+queue: *core.render.Queue = undefined,
 
 /// If `true`, regions listening for input should be outlined.
 dbg_draw_ui_flags: if (builtin.optimize == .debug) bool else void =
@@ -41,6 +41,8 @@ dbg_draw_ui_flags: if (builtin.optimize == .debug) bool else void =
 pub const icon_button_w = 9;
 /// The height of an icon button.
 pub const icon_button_h = 9;
+// pub const dropdown_padding_h = 4;
+// pub const dropdown_h = 9;
 /// The horizontal padding applied to the contents of a field.
 pub const field_padding_h = 4;
 
@@ -116,8 +118,8 @@ pub fn deinit(self: *Ui) void {
 pub fn clear(
     self: *Ui,
     rect: math.Rect(i32),
-    input: *action.Map,
-    queue: *render.Queue,
+    input: *action.State,
+    queue: *core.render.Queue,
 ) void {
     self.rect = rect;
     self.rect_queue.clearRetainingCapacity();
@@ -158,8 +160,7 @@ pub fn split(
 
 /// Moves to the next working rectangle.
 pub fn next(self: *Ui) void {
-    if (self.rect_queue.pop()) |rect|
-        self.rect = rect;
+    self.rect = self.rect_queue.pop() orelse @panic("No next UI rectangle");
 }
 
 /// Adds a panel to the working rectangle, shrinking it as a result.
@@ -179,7 +180,7 @@ pub fn inset(self: *Ui) !void {
 ///
 /// Calls the given callback when the button receives input. See `flag` for
 /// usage notes.
-pub fn addIconButton(self: *Ui, icon: render.Sprite, callback: Callback) !void {
+pub fn addIconButton(self: *Ui, icon: core.render.Sprite, callback: Callback) !void {
     const rect: math.Rect(i32) = .{
         .x = self.rect.x,
         .y = self.rect.y,
@@ -187,7 +188,7 @@ pub fn addIconButton(self: *Ui, icon: render.Sprite, callback: Callback) !void {
         .h = 9,
     };
 
-    const spr: render.Sprite = if (!rect.contains(self.input.cur_pos))
+    const spr: core.render.Sprite = if (!rect.contains(self.input.cur_pos))
         .button
     else if (self.input.isActive(.accept))
         .button_active
@@ -210,7 +211,7 @@ pub fn addField(self: *Ui, text: []const u8, width: i32, cb: Callback) !void {
         .h = self.rect.h,
     };
 
-    const spr: render.Sprite = if (!rect.contains(self.input.cur_pos))
+    const spr: core.render.Sprite = if (!rect.contains(self.input.cur_pos))
         .field
     else if (self.input.isActive(.accept))
         .field_hovered
@@ -221,6 +222,26 @@ pub fn addField(self: *Ui, text: []const u8, width: i32, cb: Callback) !void {
     try self.queue.drawText(text, rect.pos().add(.{ .x = field_padding_h, .y = 0 }));
     try self.flag(rect, cb);
 }
+
+// pub fn addDropdown(self: *Ui, text: []const u8, width: i32, cb: Callback) !void {
+//     const rect: math.Rect(i32) = .{
+//         .x = self.rect.x,
+//         .y = self.rect.y,
+//         .w = width,
+//         .h = self.rect.h,
+//     };
+
+//     const spr: render.Sprite = if (!rect.contains(self.input.cur_pos))
+//         .dropdown
+//     else if (self.input.isActive(.accept))
+//         .dropdown_active
+//     else
+//         .dropdown_hovered;
+
+//     try self.queue.drawSprite9Patch(spr, rect);
+//     try self.queue.drawText(text, rect.pos().add(.{ .x = dropdown_padding_h, .y = 0 }));
+//     try self.flag(rect, cb);
+// }
 
 /// Adds a scrollbar in the given rectangle.
 ///
@@ -234,7 +255,7 @@ fn scrollbar(
     cb: Callback,
 ) !void {
     const max_scroll = @max(full_size, scroll);
-    const thumb_border = render.Sprite.info.get(.scroll_thumb).border;
+    const thumb_border = core.render.Sprite.info.get(.scroll_thumb).border;
 
     try self.queue.drawSpriteStretch(.scroll_track, rect.shrink(.all(1)));
 

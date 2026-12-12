@@ -2,12 +2,16 @@
     .name = .blooper,
     .version = "0.0.0",
     .fingerprint = 0x7424adf85c3b2c19, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
 
     .dependencies = .{
+        .imgui = .{
+            .url = "git+https://github.com/floooh/dcimgui.git#b5c946894651f3e12dbf9ae04c245e13424e0444",
+            .hash = "cimgui-0.1.0-44ClkVBEnAA-LAAR9o0cUrN7CsKHR5hsMj-Byh7sFJLK",
+        },
         .sokol = .{
-            .url = "git+https://github.com/floooh/sokol-zig#3990b6629704f988041ac7e76ed010348eabd098",
-            .hash = "sokol-0.1.0-pb1HK6dlQgAVK2z6p9B8rDIzrWEdxn0DeVTcpZrXmATG",
+            .url = "git+https://github.com/floooh/sokol-zig#6d8a36fc21ff444277d6d7913517c7454c47170d",
+            .hash = "sokol-0.1.0-pb1HK1M3QwA73HgtjAKG63O2BUDw6kOVGtGSlH8VciuR",
         },
     },
 

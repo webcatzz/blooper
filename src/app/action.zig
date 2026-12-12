@@ -1,7 +1,7 @@
 //! User action.
 
-const input = @import("core/input.zig");
-const math = @import("core/math.zig");
+const core = @import("core");
+const math = @import("math");
 const std = @import("std");
 
 /// An action the user might perform.
@@ -25,7 +25,7 @@ pub const Action = enum {
 
 /// A physical button binding for an action.
 const Binding = struct {
-    button: input.Button,
+    button: core.input.Button,
     modifiers: Modifiers = .{},
 };
 
@@ -39,9 +39,9 @@ const Modifiers = packed struct {
 
 /// Records input events, keeps track of input state, and allows querying
 /// actions' state.
-pub const Map = struct {
+pub const State = struct {
     /// A set of all buttons currently recorded as pressed.
-    pressed_buttons: std.EnumSet(input.Button) = .empty,
+    pressed_buttons: std.EnumSet(core.input.Button) = .empty,
     /// The most recently recorded cursor position.
     cur_pos: math.Vec2(i32) = .zero,
     /// The motion of the cursor, relative to the second-most recently recorded
@@ -50,10 +50,10 @@ pub const Map = struct {
     /// Button bindings for each action.
     bindings: std.EnumArray(Action, [2]?Binding) = default_bindings,
     /// The most recently recorded input event.
-    last_event: input.event.Any = .{ .cursor = .{ .pos = .zero } },
+    last_event: core.input.Event = .{ .cursor = .{ .pos = .zero } },
 
     /// Default button bindings.
-    pub const default_bindings: @FieldType(Map, "bindings") = .init(.{
+    pub const default_bindings: @FieldType(State, "bindings") = .init(.{
         .left = .{ .{ .button = .key_left }, null },
         .right = .{ .{ .button = .key_right }, null },
         .up = .{ .{ .button = .key_up }, null },
@@ -72,7 +72,7 @@ pub const Map = struct {
     });
 
     /// Records the given input event.
-    pub fn record(self: *Map, comptime event_type: input.event.Type, event: input.event.of(event_type)) void {
+    pub fn record(self: *State, comptime event_type: core.input.Event.Type, event: core.input.Event.of(event_type)) void {
         switch (event_type) {
             .button => {
                 self.pressed_buttons.setPresent(event.button, event.is_pressed);
@@ -89,7 +89,7 @@ pub const Map = struct {
     }
 
     /// Returns `true` if the given action is active.
-    pub fn isActive(self: Map, action: Action) bool {
+    pub fn isActive(self: State, action: Action) bool {
         for (self.bindings.get(action)) |maybe_binding|
             if (maybe_binding) |binding|
                 if (self.pressed_buttons.contains(binding.button) and
@@ -99,7 +99,7 @@ pub const Map = struct {
     }
 
     /// Returns `true` if the given action was just activated.
-    pub fn wasJustActivated(self: Map, action: Action) bool {
+    pub fn wasJustActivated(self: State, action: Action) bool {
         switch (self.last_event) {
             .button => |button_event| if (button_event.is_pressed)
                 for (self.bindings.get(action)) |maybe_binding|
@@ -113,7 +113,7 @@ pub const Map = struct {
     }
 
     /// Returns `true` if the given action was just deactivated.
-    pub fn wasJustDeactivated(self: Map, action: Action) bool {
+    pub fn wasJustDeactivated(self: State, action: Action) bool {
         switch (self.last_event) {
             .button => |button_event| if (!button_event.is_pressed)
                 for (self.bindings.get(action)) |maybe_binding|
@@ -127,7 +127,7 @@ pub const Map = struct {
     }
 
     /// Returns `true` if the given modifiers are all pressed.
-    fn areModifiersPressed(self: Map, modifiers: Modifiers) bool {
+    fn areModifiersPressed(self: State, modifiers: Modifiers) bool {
         return (!modifiers.shift or self.pressed_buttons.contains(.key_lshift) or self.pressed_buttons.contains(.key_rshift)) and
             (!modifiers.ctrl or self.pressed_buttons.contains(.key_lctrl) or self.pressed_buttons.contains(.key_rctrl)) and
             (!modifiers.alt or self.pressed_buttons.contains(.key_lalt) or self.pressed_buttons.contains(.key_ralt)) and
@@ -135,7 +135,7 @@ pub const Map = struct {
     }
 
     /// Returns a unit vector based on the state of each of the given actions.
-    pub fn vector(self: Map, neg_x: Action, pos_x: Action, neg_y: Action, pos_y: Action) math.Vec2(f32) {
+    pub fn vector(self: State, neg_x: Action, pos_x: Action, neg_y: Action, pos_y: Action) math.Vec2(f32) {
         return .{
             .x = @as(f32, @floatFromInt(@intFromBool(self.isActive(pos_x)))) -
                 @as(f32, @floatFromInt(@intFromBool(self.isActive(neg_x)))),

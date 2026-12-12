@@ -1,8 +1,4 @@
 //! Aseprite file reading.
-//!
-//! Provides a compile-time configurable function to read Aseprite file data. It
-//! is compile-time configurable so it can be used both by the application and
-//! the build system for different purposes.
 
 const std = @import("std");
 
@@ -29,9 +25,9 @@ pub const Slice = struct {
 ///
 /// Purposefully enforces the following limitations:
 ///
-/// - Only RGBA sprites (i.e. color depth of 32bpp) are supported.
-/// - Only the first frame is read.
-/// - Only the bottom layer is read.
+/// - Only supports RGBA sprites (i.e. color depth of 32bpp).
+/// - Only reads the first frame.
+/// - Only reads the bottom layer.
 /// - Ignores cels' z-indices.
 /// - Only reads image data if `opts.read_data` is `true`.
 ///     - Only supports image cels (not linked or tilemap cels).
@@ -45,8 +41,8 @@ pub const Slice = struct {
 ///
 /// Asserts `reader` has a buffer with a capacity of at least 4.
 pub fn read(reader: *std.Io.Reader, gpa: std.mem.Allocator, comptime opts: Options) !struct {
-    width: if (opts.read_data) u16 else void,
-    height: if (opts.read_data) u16 else void,
+    width: u16,
+    height: u16,
     data: if (opts.read_data) []u8 else void,
     slices: if (opts.read_slices) []Slice else void,
 } {
@@ -197,8 +193,8 @@ pub fn read(reader: *std.Io.Reader, gpa: std.mem.Allocator, comptime opts: Optio
     }
 
     return .{
-        .width = if (opts.read_data) width else {},
-        .height = if (opts.read_data) height else {},
+        .width = width,
+        .height = height,
         .data = if (opts.read_data) data else {},
         .slices = if (opts.read_slices) try slices.toOwnedSlice(gpa) else {},
     };

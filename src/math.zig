@@ -1,24 +1,23 @@
 //! Common math types.
 
-/// A 2D vector.
-pub fn Vec2(comptime T: type) type {
+/// A 2D vector with components of type `T`.
+pub fn Vec2(T: type) type {
     return struct {
-        x: T,
-        y: T,
+        x: T = 0,
+        y: T = 0,
 
         /// A vector with all components set to `0`.
         pub const zero: Vec2(T) = .{ .x = 0, .y = 0 };
         /// A vector with all components set to `1`.
         pub const one: Vec2(T) = .{ .x = 1, .y = 1 };
-
-        /// A unit vector facing right.
-        pub const right: Vec2(T) = .{ .x = 1, .y = 0 };
-        /// A unit vector facing up.
-        pub const up: Vec2(T) = .{ .x = 0, .y = -1 };
         /// A unit vector facing left.
-        pub const left: Vec2(T) = .{ .x = -1, .y = 0 };
+        pub const left: Vec2(T) = .{ .x = -1 };
+        /// A unit vector facing right.
+        pub const right: Vec2(T) = .{ .x = 1 };
+        /// A unit vector facing up.
+        pub const up: Vec2(T) = .{ .y = -1 };
         /// A unit vector facing down.
-        pub const down: Vec2(T) = .{ .x = 0, .y = 1 };
+        pub const down: Vec2(T) = .{ .y = 1 };
 
         /// Returns a vector with all components set to `v`.
         pub fn all(v: T) Vec2(T) {
@@ -87,19 +86,120 @@ pub fn Vec2(comptime T: type) type {
         pub fn trunc(self: Vec2(T), comptime U: type) Vec2(U) {
             return .{ .x = @trunc(self.x), .y = @trunc(self.y) };
         }
+
+        pub fn withZ(self: Vec2(T), z: T) Vec3(T) {
+            return .{ .x = self.x, .y = self.y, .z = z };
+        }
     };
 }
 
-/// A rectangle.
-pub fn Rect(comptime T: type) type {
+/// A 3D vector with components of type `T`.
+pub fn Vec3(T: type) type {
+    return struct {
+        x: T = 0,
+        y: T = 0,
+        z: T = 0,
+
+        /// A vector with all components set to `0`.
+        pub const zero: Vec3(T) = .{ .x = 0, .y = 0, .z = 0 };
+        /// A vector with all components set to `1`.
+        pub const one: Vec3(T) = .{ .x = 1, .y = 1, .z = 1 };
+        /// A unit vector facing left.
+        pub const left: Vec3(T) = .{ .x = -1 };
+        /// A unit vector facing right.
+        pub const right: Vec3(T) = .{ .x = 1 };
+        /// A unit vector facing up.
+        pub const up: Vec3(T) = .{ .y = -1 };
+        /// A unit vector facing down.
+        pub const down: Vec3(T) = .{ .y = 1 };
+        /// A unit vector facing the background.
+        pub const back: Vec3(T) = .{ .z = -1 };
+        /// A unit vector facing the foreground.
+        pub const fore: Vec3(T) = .{ .z = 1 };
+
+        /// Returns a vector with all components set to `v`.
+        pub fn all(v: T) Vec3(T) {
+            return .{ .x = v, .y = v };
+        }
+
+        pub fn xy(self: Vec3(T)) Vec2(T) {
+            return .{ .x = self.x, .y = self.y };
+        }
+
+        /// Adds the given vectors, component-wise.
+        pub fn add(self: Vec3(T), other: Vec3(T)) Vec3(T) {
+            return .{ .x = self.x + other.x, .y = self.y + other.y, .z = self.z + other.z };
+        }
+
+        /// Subtracts `other` from `self`, component-wise.
+        pub fn sub(self: Vec3(T), other: Vec3(T)) Vec3(T) {
+            return .{ .x = self.x - other.x, .y = self.y - other.y, .z = self.z - other.z };
+        }
+
+        /// Multiplies the given vectors, component-wise.
+        pub fn mul(self: Vec3(T), other: anytype) Vec3(T) {
+            return if (@TypeOf(other) == Vec3(T))
+                .{ .x = self.x * other.x, .y = self.y * other.y, .z = self.z * other.z }
+            else if (@TypeOf(other) == T)
+                .{ .x = self.x * other, .y = self.y * other, .z = self.z * other }
+            else
+                @compileError("`Vec3(T).mul` should only be called with an argument of type `Vec3(T)` or `T`");
+        }
+
+        /// Divides `self` by `other`, component-wise.
+        pub fn div(self: Vec3(T), other: anytype) Vec3(T) {
+            return if (@TypeOf(other) == Vec3(T))
+                .{ .x = self.x / other.x, .y = self.y / other.y, .z = self.z / other.z }
+            else if (@TypeOf(other) == T)
+                .{ .x = self.x / other, .y = self.y / other, .z = self.z / other }
+            else
+                @compileError("`Vec3(T).div` should only be called with an argument of type `Vec3(T)` or `T`");
+        }
+
+        /// Returns the dot product of `self` and `other`.
+        pub fn dot(self: Vec3(T), other: Vec3(T)) T {
+            return self.x * other.x + self.y * other.y + self.z * other.z;
+        }
+
+        /// Returns the cross product of `self` and `other`.
+        pub fn cross(self: Vec3(T), other: Vec3(T)) Vec3(T) {
+            return .{
+                .x = self.y * other.z - self.z * other.y,
+                .y = self.z * other.x - self.x * other.z,
+                .z = self.x * other.y - self.y - other.x,
+            };
+        }
+
+        pub fn len(self: Vec3(T)) f32 {
+            return @sqrt(self.x * self.x + self.y * self.y + self.z * self.z);
+        }
+
+        pub fn normalize(self: Vec3(T)) Vec3(T) {
+            return self.div(self.len());
+        }
+    };
+}
+
+/// A 2D axis-aligned rectangle with coordinates of type `T`.
+pub fn Rect(T: type) type {
     return struct {
         x: T = 0,
         y: T = 0,
         w: T,
         h: T,
 
-        /// A rectangle with zero size at the origin.
+        /// A rectangle with zero size and its top-left corner at the origin.
         pub const zero: Rect(T) = .{ .w = 0, .h = 0 };
+
+        /// Returns the x-position of the bottom-right corner of the rectangle.
+        pub fn x2(self: Rect(T)) T {
+            return self.x + self.w;
+        }
+
+        /// Returns the y-position of the bottom-right corner of the rectangle.
+        pub fn y2(self: Rect(T)) T {
+            return self.y + self.h;
+        }
 
         /// Returns the position of the rectangle.
         pub fn pos(self: Rect(T)) Vec2(T) {
@@ -111,17 +211,16 @@ pub fn Rect(comptime T: type) type {
             return .{ .x = self.w, .y = self.h };
         }
 
-        /// Returns `true` if the rectangle contains the given point.
-        pub fn contains(self: Rect(T), p: Vec2(T)) bool {
-            return p.x >= self.x and p.x <= self.x + self.w and
-                p.y >= self.y and p.y <= self.y + self.h;
+        /// Returns `true` if the rectangle contains `point`.
+        pub fn contains(self: Rect(T), point: Vec2(T)) bool {
+            return point.x >= self.x and point.x <= self.x2() and
+                point.y >= self.y and point.y <= self.y2();
         }
 
         /// Returns the intersection of the given rectangles.
         pub fn intersect(self: Rect(T), other: Rect(T)) Rect(T) {
             const x = @max(self.x, other.x);
             const y = @max(self.y, other.y);
-
             return .{
                 .x = x,
                 .y = y,
@@ -152,6 +251,45 @@ pub fn Rect(comptime T: type) type {
     };
 }
 
+/// A 3D axis-aligned box with coordinates of type `T`.
+pub fn Box(T: type) type {
+    return struct {
+        x: T = 0,
+        y: T = 0,
+        z: T = 0,
+        w: T,
+        h: T,
+        d: T,
+
+        /// A box with zero size and its top-left corner at the origin.
+        pub const zero: Box(T) = .{ .w = 0, .h = 0, .d = 0 };
+
+        pub fn cube(v: T) Box(T) {
+            return .{ .w = v, .h = v, .d = v };
+        }
+
+        pub fn x2(self: Box(T)) T {
+            return self.x + self.w;
+        }
+
+        pub fn y2(self: Box(T)) T {
+            return self.y + self.h;
+        }
+
+        pub fn z2(self: Box(T)) T {
+            return self.z + self.d;
+        }
+
+        /// Returns `true` if the given boxes intersect.
+        pub fn intersects(self: Box(T), other: Box(T)) bool {
+            return self.x <= other.x2() and
+                self.x2() >= other.x and
+                self.y <= other.y2() and
+                self.y2() >= other.y;
+        }
+    };
+}
+
 /// Stores an offset for each cardinal side.
 pub fn Sides(comptime T: type) type {
     return struct {
@@ -175,7 +313,7 @@ pub fn Color(comptime T: type) type {
         else if (T == u8)
             255
         else
-            @compileError("`Color` component type should be `u8` or a float type");
+            @compileError("`Color` component type should be `u8` or a floating-point type");
 
     return struct {
         r: T,

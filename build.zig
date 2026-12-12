@@ -1,3 +1,4 @@
+const imgui = @import("imgui");
 const sokol = @import("sokol");
 const std = @import("std");
 
@@ -5,23 +6,47 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // Adds synth module
+    // Options
 
-    _ = b.addModule("synth", .{
+    const dev = b.option(bool, "dev", "Compile with development tools") orelse (optimize == .debug);
+
+    const opts = b.addOptions();
+    opts.addOption(bool, "dev", dev);
+
+    const opts_mod = opts.createModule();
+
+    // Math module
+
+    const math_mod = b.createModule(.{
+        .root_source_file = b.path("src/math.zig"),
+    });
+
+    // Synth module
+
+    const synth_mod = b.addModule("synth", .{
         .root_source_file = b.path("src/synth/root.zig"),
         .target = target,
         .optimize = optimize,
     });
 
-    // Adds Sokol
+    // ImGui dependency
+
+    const imgui_dep = b.dependency("imgui", .{});
+    const imgui_cfg = imgui.getConfig(false);
+    const imgui_mod = imgui_dep.module(imgui_cfg.module_name);
+
+    // Sokol dependency
 
     const sokol_dep = b.dependency("sokol", .{
-        .target = target,
-        .optimize = optimize,
+        .with_sokol_imgui = dev,
+        .with_tracing = dev,
     });
+
+    sokol_dep.artifact("sokol_clib").root_module.addIncludePath(imgui_dep.path(imgui_cfg.include_dir));
+
     const sokol_mod = sokol_dep.module("sokol");
 
-    // Transpiles shaders
+    // Shader module
 
     const shd_mod = try sokol.shdc.createModule(b, "shader", sokol_mod, .{
         .shdc_dep = sokol_dep.builder.dependency("shdc", .{}),
@@ -36,63 +61,78 @@ pub fn build(b: *std.Build) !void {
         },
     });
 
-    // Collects sprite info
+    // Ase module
+
+    const ase_mod = b.createModule(.{
+        .root_source_file = b.path("src/ase.zig"),
+    });
+
+    // Sprite module
 
     const spr_exe = b.addExecutable(.{
         .name = "spr",
         .root_module = b.createModule(.{
             .root_source_file = b.path("build/spr.zig"),
             .target = target,
-            .optimize = optimize,
+            .optimize = .debug,
             .imports = &.{
-                .{ .name = "ase", .module = b.createModule(.{ .root_source_file = b.path("src/app/ase.zig") }) },
+                .{ .name = "ase", .module = ase_mod },
             },
         }),
     });
 
-    const spr_cmd = b.addRunArtifact(spr_exe);
-    const spr_path = spr_cmd.addOutputFileArg2("res/spr.zon", .{});
-    spr_cmd.addFileArg2(b.path("res/spr.aseprite"), .{});
+    const spr_art = b.addRunArtifact(spr_exe);
+    const spr_path = spr_art.addOutputFileArg2("res/spr.zon", .{});
+    spr_art.addFileArg2(b.path("res/spr.aseprite"), .{});
 
-    // Creates module
+    const spr_mod = b.createModule(.{
+        .root_source_file = spr_path,
+    });
 
-    const mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
+    // Core module
+
+    const core_mod = b.createModule(.{
+        .root_source_file = b.path("src/core/root.zig"),
         .imports = &.{
-            .{ .name = "shd_basic", .module = shd_mod },
+            .{ .name = "ase", .module = ase_mod },
+            .{ .name = "imgui", .module = imgui_mod },
+            .{ .name = "math", .module = math_mod },
+            .{ .name = "opts", .module = opts_mod },
+            .{ .name = "shd", .module = shd_mod },
             .{ .name = "sokol", .module = sokol_mod },
-            .{ .name = "spr_info", .module = b.createModule(.{ .root_source_file = spr_path }) },
+            .{ .name = "spr", .module = spr_mod },
         },
     });
 
-    const exe = b.addExecutable(.{
-        .name = "blooper",
-        .root_module = mod,
+    // App module
+
+    const app_mod = b.createModule(.{
+        .root_source_file = b.path("src/app/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core_mod },
+            .{ .name = "math", .module = math_mod },
+            .{ .name = "synth", .module = synth_mod },
+        },
     });
 
-    b.installArtifact(exe);
+    // App executable
 
-    // `check`
-
-    const ck_step = b.step("check", "Analyze code without compiling");
-
-    const ck_exe = b.addExecutable(.{
+    const app_exe = b.addExecutable(.{
         .name = "blooper",
-        .root_module = mod,
+        .root_module = app_mod,
     });
 
-    ck_step.dependOn(&ck_exe.step);
+    var app_art = b.addRunArtifact(app_exe);
 
-    // `run`
+    // Steps
 
     const run_step = b.step("run", "Run the app");
+    run_step.dependOn(&spr_art.step);
+    run_step.dependOn(&app_art.step);
 
-    const run_cmd = b.addRunArtifact(exe);
-    run_cmd.step.dependOn(b.getInstallStep());
-    run_cmd.addPassthruArgs();
-
-    run_step.dependOn(&spr_cmd.step);
-    run_step.dependOn(&run_cmd.step);
+    const ck_step = b.step("check", "Analyze code without compiling");
+    ck_step.dependOn(&spr_art.step);
+    ck_step.dependOn(&app_exe.step);
 }

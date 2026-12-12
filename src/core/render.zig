@@ -1,24 +1,28 @@
 //! Rendering.
 //!
-//! Rendering operations are collected in a `Queue` and flushed to the GPU by
-//! calling `Queue.flush`. All rendering operations take logical pixel
-//! coordinates, which are scaled up on the GPU to true display coordinates.
-//!
-//! All rendering uses a single 255-by-255 spritesheet texture, which is loaded
-//! when a `Queue` is initialized and used for the entirety of the queue's
-//! lifetime. For convenience, all slices defined in the spritesheet file are
-//! enumerated by `Sprite` and compiled in as constants during build time.
+//! - Rendering operations are collected in a `Queue` and flushed to the GPU by
+//!   calling `Queue.flush`.
+//! - Rendering operations take logical pixel coordinates, which are scaled
+//!   up on the GPU to true display coordinates.
+//! - All rendering uses a single 255-by-255 spritesheet texture, which is
+//!   loaded when a `Queue` is initialized and used for the entirety of its
+//!   lifetime.
+//! - The spritesheet defines a number of slices that are compiled in as
+//!   constants during build time and enumerated in `Sprite`.
 //!
 //! `Queue` provides draw calls with varying levels of abstraction. The user may
 //!
 //! - draw arbitrary vertices,
-//! - draw arbitrary slices of the spritesheet,
-//! - or draw predefined `Sprite`s.
+//! - draw arbitrary slices of the spritesheet, or
+//! - draw predefined `Sprite`s.
 
-const ase = @import("../ase.zig");
+const ase = @import("ase");
 const builtin = @import("builtin");
-const math = @import("math.zig");
-const shd_basic = @import("shd_basic");
+const ig = @import("imgui");
+const loop = @import("loop.zig");
+const math = @import("math");
+const opts = @import("opts");
+const shd = @import("shd");
 const sokol = @import("sokol");
 const std = @import("std");
 
@@ -36,29 +40,53 @@ pub const Queue = struct {
     _gpu_sampler: sokol.gfx.Sampler,
     _gpu_pipeline: sokol.gfx.Pipeline,
 
+    /// A rendering operation.
+    const Command = union(enum) {
+        draw: u32,
+        clip: math.Rect(i32),
+        unclip,
+    };
+
+    /// A chunk of data passed to the vertex shader.
+    ///
+    /// Should be kept in sync with the shader implementation.
+    pub const Vertex = extern struct {
+        x: f32,
+        y: f32,
+        u: f32,
+        v: f32,
+    };
+
     /// Returns a new rendering queue.
     ///
     /// The queue is owned by the caller and should be freed by calling
     /// `deinit`.
     pub fn init(gpa: std.mem.Allocator, io: std.Io) !Queue {
         const vtx_buf = sokol.gfx.makeBuffer(.{
+            .label = @typeName(Queue) ++ "._gpu_vtx_buf",
             .size = @sizeOf(Vertex),
             .usage = .{ .vertex_buffer = true, .write_transient = true },
         });
 
         const img = try loadSpritesheet(gpa, io);
 
-        const view = sokol.gfx.makeView(.{ .texture = .{ .image = img } });
+        const view = sokol.gfx.makeView(.{
+            .label = @typeName(Queue) ++ "._gpu_view",
+            .texture = .{ .image = img },
+        });
 
-        const sampler = sokol.gfx.makeSampler(.{});
+        const sampler = sokol.gfx.makeSampler(.{
+            .label = @typeName(Queue) ++ "._gpu_sampler",
+        });
 
-        const shader = sokol.gfx.makeShader(shd_basic.basicShaderDesc(sokol.gfx.queryBackend()));
+        const shader = sokol.gfx.makeShader(shd.basicShaderDesc(sokol.gfx.queryBackend()));
 
         const pipeline = sokol.gfx.makePipeline(init: {
             var desc: sokol.gfx.PipelineDesc = .{};
+            desc.label = @typeName(Queue) ++ "._gpu_pipeline";
             desc.shader = shader;
-            desc.layout.attrs[shd_basic.ATTR_basic_vert_pos] = .{ .format = .FLOAT2 };
-            desc.layout.attrs[shd_basic.ATTR_basic_vert_uv] = .{ .format = .FLOAT2 };
+            desc.layout.attrs[shd.ATTR_basic_vert_pos] = .{ .format = .FLOAT2 };
+            desc.layout.attrs[shd.ATTR_basic_vert_uv] = .{ .format = .FLOAT2 };
             desc.colors[0].blend.enabled = true;
             desc.colors[0].blend.src_factor_rgb = .SRC_ALPHA;
             desc.colors[0].blend.dst_factor_rgb = .ONE_MINUS_SRC_ALPHA;
@@ -86,7 +114,6 @@ pub const Queue = struct {
         sokol.gfx.destroyView(self._gpu_view);
         sokol.gfx.destroySampler(self._gpu_sampler);
         sokol.gfx.destroyPipeline(self._gpu_pipeline);
-        self.* = undefined;
     }
 
     /// Queues the given vertices to be drawn.
@@ -95,6 +122,7 @@ pub const Queue = struct {
             try self.vtx_buf.ensureTotalCapacity(self.gpa, self.vtx_buf.items.len + vertices.len);
 
             const gpu_vtx_buf = sokol.gfx.makeBuffer(.{
+                .label = @typeName(Queue) ++ "._gpu_vtx_buf",
                 .usage = .{ .vertex_buffer = true, .write_transient = true },
                 .size = self.vtx_buf.capacity * @sizeOf(Vertex),
             });
@@ -274,13 +302,13 @@ pub const Queue = struct {
 
         var bindings: sokol.gfx.Bindings = .{};
         bindings.vertex_buffers[0] = self._gpu_vtx_buf;
-        bindings.views[shd_basic.VIEW_tex] = self._gpu_view;
-        bindings.samplers[shd_basic.SMP_smp] = self._gpu_sampler;
+        bindings.views[shd.VIEW_tex] = self._gpu_view;
+        bindings.samplers[shd.SMP_smp] = self._gpu_sampler;
         sokol.gfx.applyBindings(bindings);
 
-        sokol.gfx.applyUniforms(shd_basic.UB_vert_uniform, .{
-            .ptr = &shd_basic.VertUniform{ .scale_mult = .{ scale / sokol.app.widthf(), scale / sokol.app.heightf() } },
-            .size = @sizeOf(shd_basic.VertUniform),
+        sokol.gfx.applyUniforms(shd.UB_vert_uniform, .{
+            .ptr = &shd.VertUniform{ .scale_mult = .{ scale / sokol.app.widthf(), scale / sokol.app.heightf() } },
+            .size = @sizeOf(shd.VertUniform),
         });
 
         var vtx_i: u32 = 0;
@@ -311,6 +339,9 @@ pub const Queue = struct {
                     );
                 },
             };
+
+        if (loop.isDebugUiEnabled())
+            sokol.imgui.draw();
 
         sokol.gfx.endPass();
         sokol.gfx.commit();
@@ -471,30 +502,13 @@ pub const Sprite = enum {
     dbg_ui_flag_border,
 
     /// Descriptions of each sprite.
-    pub const info: std.EnumArray(Sprite, Info) = .init(@import("spr_info"));
+    pub const info: std.EnumArray(Sprite, Info) = .init(@import("spr"));
 
     /// A description of a sprite.
     const Info = struct {
         rect: math.Rect(u8),
         border: math.Sides(u8),
     };
-};
-
-/// A rendering operation.
-const Command = union(enum) {
-    draw: u32,
-    clip: math.Rect(i32),
-    unclip,
-};
-
-/// A chunk of data passed to the vertex shader.
-///
-/// Should be kept in sync with the shader implementation.
-const Vertex = extern struct {
-    x: f32,
-    y: f32,
-    u: f32,
-    v: f32,
 };
 
 /// Returns the width of the rendering viewport, in pixels.
@@ -518,10 +532,11 @@ fn loadSpritesheet(gpa: std.mem.Allocator, io: std.Io) !sokol.gfx.Image {
     defer gpa.free(img.data);
 
     const gpu_img = sokol.gfx.makeImage(.{
+        .label = "spr",
         .type = ._2D,
         .width = img.width,
         .height = img.height,
-        .usage = .{ .immutable = true, .write_unsealed = true },
+        .usage = .{ .write_unsealed = true },
     });
 
     sokol.gfx.writeImageUnsealed(.{
