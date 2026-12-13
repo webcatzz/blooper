@@ -2,6 +2,7 @@
 
 const core = @import("core");
 const Ctx = @import("../Ctx.zig");
+const Edit = @import("../Edit.zig");
 const math = @import("math");
 const synth = @import("synth");
 const Ui = @import("../Ui.zig");
@@ -47,15 +48,9 @@ const Selection = union(enum) {
 
 /// Draws the timeline.
 pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
-    try ui.split(.y, Ui.icon_button_h);
-
-    try ui.addIconButton(if (ctx.is_playing) .button_icon_stop else .button_icon_play, .wrap(respondPlayButton));
-
-    ui.next();
-
     try ui.addScrollbars(
         self.scroll.trunc(i32),
-        .{ .x = fullW(ctx.edit.track), .y = fullH(ctx.edit.track) },
+        .{ .x = fullW(ctx.edit), .y = fullH(ctx.edit) },
         .wrapCtx(@constCast(self), respondVScrollbar),
         .wrapCtx(@constCast(self), respondHScrollbar),
     );
@@ -70,11 +65,11 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
     try ui.clip(ui.rect);
 
     const min_chan_i: u16 = @trunc(self.scroll.y / chan_h);
-    const max_chan_i = @min(min_chan_i + @as(u16, @intCast(@divTrunc(ui.rect.h, chan_h))) + 1, ctx.edit.track.channels.len);
+    const max_chan_i = @min(min_chan_i + @as(u16, @intCast(@divTrunc(ui.rect.h, chan_h))) + 1, ctx.edit.chans.items.len);
 
     const rect = ui.rect;
 
-    for (ctx.edit.track.channels[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i| {
+    for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i| {
         const y = self.yFromChannel(@intCast(chan_i), rect.y);
 
         // Draws channel tab
@@ -99,7 +94,7 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
             .h = chan_h,
         });
 
-        for (chan.sections) |sect| {
+        for (chan.sects.items) |sect| {
             const x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x);
             const sect_w = widthFromTicks(sect.last_tick - sect.first_tick);
 
@@ -110,37 +105,37 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
                 .h = chan_h,
             });
 
-            const notes = ctx.edit.track.patterns[sect.pat_i].notes;
-            if (notes.len == 0) continue;
+            // const notes = ctx.edit.patterns[sect.pat_i].notes;
+            // if (notes.len == 0) continue;
 
-            var min_pitch = notes[0].pitch;
-            var max_pitch = min_pitch;
-            for (notes[1..]) |note| {
-                min_pitch = @min(min_pitch, note.pitch);
-                max_pitch = @max(max_pitch, note.pitch);
-            }
+            // var min_pitch = notes[0].pitch;
+            // var max_pitch = min_pitch;
+            // for (notes[1..]) |note| {
+            //     min_pitch = @min(min_pitch, note.pitch);
+            //     max_pitch = @max(max_pitch, note.pitch);
+            // }
 
-            const inner_y = y + 3;
-            const inner_h = chan_h - 6;
-            const pitch_height = inner_h / (@as(f32, max_pitch - min_pitch) + 1);
+            // const inner_y = y + 3;
+            // const inner_h = chan_h - 6;
+            // const pitch_height = inner_h / (@as(f32, max_pitch - min_pitch) + 1);
 
-            try ui.clip(.{
-                .x = x,
-                .y = inner_y,
-                .w = sect_w,
-                .h = inner_h,
-            });
+            // try ui.clip(.{
+            //     .x = x,
+            //     .y = inner_y,
+            //     .w = sect_w,
+            //     .h = inner_h,
+            // });
 
-            for (notes) |note|
-                if (note.first_tick <= sect.last_tick - sect.first_tick)
-                    try ui.queue.drawSprite9Patch(.sect_note_red, .{
-                        .x = x + widthFromTicks(note.first_tick),
-                        .y = inner_y + @as(i32, @trunc((max_pitch - note.pitch) * pitch_height)),
-                        .w = widthFromTicks(note.last_tick - note.first_tick),
-                        .h = @ceil(pitch_height),
-                    });
+            // for (notes) |note|
+            //     if (note.first_tick <= sect.last_tick - sect.first_tick)
+            //         try ui.queue.drawSprite9Patch(.sect_note_red, .{
+            //             .x = x + widthFromTicks(note.first_tick),
+            //             .y = inner_y + @as(i32, @trunc((max_pitch - note.pitch) * pitch_height)),
+            //             .w = widthFromTicks(note.last_tick - note.first_tick),
+            //             .h = @ceil(pitch_height),
+            //         });
 
-            try ui.unclip();
+            // try ui.unclip();
         }
 
         try ui.unclip();
@@ -152,7 +147,7 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
         .none => {},
 
         .sect, .sect_start, .sect_end => |coords| {
-            const sect = ctx.edit.track.channels[coords.chan_i].sections[coords.sect_i];
+            const sect = ctx.edit.chans.items[coords.chan_i].sects.items[coords.sect_i];
             try ui.queue.drawSprite9Patch(.outline, .{
                 .x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x) - 2,
                 .y = self.yFromChannel(coords.chan_i, rect.y) - 2,
@@ -161,18 +156,40 @@ pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
             });
         },
     }
+}
 
-    // Draws playhead
+/// Draws the list of channels.
+pub fn drawSkeleton(
+    self: *const Timeline,
+    ctx: Ctx,
+    ui: *Ui,
+    rect: math.Rect(i32),
+    min_chan_i: u16,
+    max_chan_i: u16,
+) !void {
+    _ = self;
+    _ = ctx;
+    _ = ui;
+    _ = rect;
+    _ = min_chan_i;
+    _ = max_chan_i;
+}
 
-    if (ctx.is_playing)
-        try ui.queue.drawSpriteStretch(.playhead, .{
-            .x = chan_tab_w + self.xFromTick(ctx.synth.tick, rect.x),
-            .y = rect.y,
-            .w = 3,
-            .h = rect.h,
-        });
-
-    try ui.unclip();
+/// Draws the sections of each channel.
+pub fn drawBody(
+    self: *const Timeline,
+    ctx: Ctx,
+    ui: *Ui,
+    rect: math.Rect(i32),
+    min_chan_i: u16,
+    max_chan_i: u16,
+) !void {
+    _ = self;
+    _ = ctx;
+    _ = ui;
+    _ = rect;
+    _ = min_chan_i;
+    _ = max_chan_i;
 }
 
 /// Called when the timeline receives input.
@@ -180,14 +197,13 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
     switch (ctx.input.last_event) {
         .button => {
             if (ctx.input.wasJustActivated(.accept))
-                switch (self.pick(ctx.edit.track, ctx.input.cur_pos, rect.pos())) {
+                switch (self.pick(ctx.edit, ctx.input.cur_pos, rect.pos())) {
                     .none => self.sel = .none,
 
                     .chan => |chan_pos| {
                         const sect_i = try ctx.edit.insertSection(chan_pos.chan_i, .{
                             .first_tick = chan_pos.tick,
                             .last_tick = chan_pos.tick + 64,
-                            .pat_i = 0,
                         });
                         self.sel = .{ .sect_end = .{ .chan_i = chan_pos.chan_i, .sect_i = sect_i } };
                     },
@@ -211,7 +227,7 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
             if (ctx.input.isActive(.accept))
                 switch (self.sel) {
                     .sect => |sect_coords| {
-                        const sect = &ctx.edit.track.channels[sect_coords.chan_i].sections[sect_coords.sect_i];
+                        const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
                         if (ctx.input.cur_motion.x < 0) {
                             const tick_offset = @min(sect.first_tick, ticksFromWidth(ctx.input.cur_motion.x));
                             sect.first_tick -= tick_offset;
@@ -224,12 +240,12 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
                     },
 
                     .sect_start => |sect_coords| {
-                        const sect = &ctx.edit.track.channels[sect_coords.chan_i].sections[sect_coords.sect_i];
+                        const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
                         sect.first_tick = @min(sect.last_tick, self.tickFromX(ctx.input.cur_pos.x, rect.x));
                     },
 
                     .sect_end => |sect_coords| {
-                        const sect = &ctx.edit.track.channels[sect_coords.chan_i].sections[sect_coords.sect_i];
+                        const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
                         sect.last_tick = @max(sect.first_tick, self.tickFromX(ctx.input.cur_pos.x, rect.x));
                     },
 
@@ -239,7 +255,7 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
 
         .scroll => |event| {
             self.scroll.x = @max(0, self.scroll.x - event.amount.x);
-            self.scroll.y = @max(0, @min(@as(f32, @floatFromInt(fullH(ctx.edit.track))), self.scroll.y - event.amount.y));
+            self.scroll.y = @max(0, @min(@as(f32, @floatFromInt(fullH(ctx.edit))), self.scroll.y - event.amount.y));
         },
 
         else => {},
@@ -249,13 +265,13 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
 /// Called when the vertical scrollbar receives input.
 fn respondVScrollbar(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
     if (ctx.input.isActive(.accept))
-        self.scroll.y = @floatFromInt(@divTrunc((ctx.input.cur_pos.y - rect.y) * fullH(ctx.edit.track), rect.h));
+        self.scroll.y = @floatFromInt(@divTrunc((ctx.input.cur_pos.y - rect.y) * fullH(ctx.edit), rect.h));
 }
 
 /// Called when the horizontal scrollbar receives input.
 fn respondHScrollbar(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
     if (ctx.input.isActive(.accept))
-        self.scroll.x = @as(f32, @floatFromInt(@divTrunc((ctx.input.cur_pos.x - rect.x) * fullW(ctx.edit.track), rect.w)));
+        self.scroll.x = @as(f32, @floatFromInt(@divTrunc((ctx.input.cur_pos.x - rect.x) * fullW(ctx.edit), rect.w)));
 }
 
 /// Called when the play button receives input.
@@ -267,10 +283,10 @@ fn respondPlayButton(_: *void, ctx: *Ctx, _: math.Rect(i32)) !void {
 }
 
 /// Returns the full width of a timeline displaying the given track.
-fn fullW(track: synth.Track) i32 {
+fn fullW(track: Edit) i32 {
     var last_tick: u64 = 0;
-    for (track.channels) |chan| {
-        for (chan.sections) |sect|
+    for (track.chans.items) |chan| {
+        for (chan.sects.items) |sect|
             last_tick = @max(last_tick, sect.last_tick);
     }
 
@@ -278,21 +294,21 @@ fn fullW(track: synth.Track) i32 {
 }
 
 /// Returns the full height of a timeline displaying the given track.
-fn fullH(track: synth.Track) i32 {
-    return @as(i32, @intCast(track.channels.len)) * chan_h;
+fn fullH(track: Edit) i32 {
+    return @as(i32, @intCast(track.chans.items.len)) * chan_h;
 }
 
 /// Returns the cursor target at the given position.
-fn pick(self: Timeline, track: synth.Track, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
+fn pick(self: Timeline, track: Edit, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
     const tick = self.tickFromX(pos.x, off.x);
     const chan_i = self.channelFromY(pos.y, off.y);
 
-    if (chan_i >= track.channels.len)
+    if (chan_i >= track.chans.items.len)
         return .none;
 
-    const chan = track.channels[chan_i];
+    const chan = track.chans.items[chan_i];
 
-    for (chan.sections, 0..) |sect, sect_i|
+    for (chan.sects.items, 0..) |sect, sect_i|
         if (sect.first_tick <= tick and sect.last_tick >= tick)
             return if (tick - sect.first_tick < sect_edge_width / tick_width)
                 .{ .sect_start = .{ .chan_i = chan_i, .sect_i = @intCast(sect_i) } }

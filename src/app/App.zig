@@ -72,15 +72,15 @@ pub fn iter(self: *App) !void {
 
     // Streams audio
 
-    if (self.ctx.is_playing) {
-        std.debug.assert(core.audio.channelCount() == 1);
-        const buf = self.synth_buf[0..@min(core.audio.framesNeeded(), self.synth_buf.len)];
-        if (buf.len == 0) return;
+    // if (self.ctx.is_playing) {
+    //     std.debug.assert(core.audio.channelCount() == 1);
+    //     const buf = self.synth_buf[0..@min(core.audio.framesNeeded(), self.synth_buf.len)];
+    //     if (buf.len == 0) return;
 
-        @memset(buf, 0);
-        try self.ctx.synth.run(self.ctx.gpa, self.ctx.edit.track, core.audio.sampleRate(), buf);
-        _ = core.audio.push(buf.ptr, @intCast(buf.len));
-    }
+    //     @memset(buf, 0);
+    //     try self.ctx.synth.run(self.ctx.gpa, self.ctx.edit.track, core.audio.sampleRate(), buf);
+    //     _ = core.audio.push(buf.ptr, @intCast(buf.len));
+    // }
 }
 
 /// Updates the app's state in response to input.
@@ -88,10 +88,7 @@ pub fn respond(self: *App, comptime event_type: core.input.Event.Type, event: co
     self.ctx.input.record(event_type, event);
 
     if (event_type == .button) {
-        if (self.ctx.input.wasJustActivated(.toggle_synth)) {
-            self.ctx.is_playing = !self.ctx.is_playing;
-            self.ctx.synth.seek(0);
-        } else if (self.ctx.input.wasJustActivated(.quit))
+        if (self.ctx.input.wasJustActivated(.quit))
             core.loop.quit();
     }
 

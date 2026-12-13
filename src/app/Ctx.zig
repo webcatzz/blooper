@@ -25,10 +25,9 @@ gpa: std.mem.Allocator,
 pub fn init(gpa: std.mem.Allocator) !Ctx {
     var edit: Edit = try .init(gpa);
 
-    const pat_i = try edit.insertPattern();
-    try edit.insertChannel(0, .{ .instrument = .{ .base = .{ .chip_pulse = 0.5 } } });
-    try edit.insertChannel(1, .{ .instrument = .{ .base = .chip_triangle } });
-    _ = try edit.insertSection(0, .{ .first_tick = 0, .last_tick = 255, .pat_i = pat_i });
+    try edit.insertChannel(0);
+    try edit.insertChannel(1);
+    _ = try edit.insertSection(0, .{ .first_tick = 0, .last_tick = 255 });
 
     return .{
         .edit = edit,
