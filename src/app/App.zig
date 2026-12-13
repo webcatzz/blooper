@@ -66,11 +66,6 @@ pub fn iter(self: *App) !void {
         &self.render_queue,
     );
 
-    try self.ui.split(.y, @divTrunc(self.ui.rect.h, 3) * 2);
-    try self.ui.panel();
-    try self.piano_roll.draw(self.ctx, &self.ui);
-    self.ui.next();
-    try self.ui.panel();
     try self.timeline.draw(self.ctx, &self.ui);
 
     self.ui.queue.flush();
