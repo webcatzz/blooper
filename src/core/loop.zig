@@ -226,7 +226,7 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
     };
 
     sokol.app.run(.{
-        .window_title = "city",
+        .window_title = "blooper",
         .width = 800,
         .height = 600,
         .init_cb = impl.sokolInit,
