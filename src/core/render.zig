@@ -41,6 +41,7 @@ pub const Queue = struct {
     _gpu_color_buffer: sokol.gfx.Buffer,
     _gpu_color_buffer_view: sokol.gfx.View,
     _gpu_pipeline: sokol.gfx.Pipeline,
+    _failed: bool = false,
 
     /// A rendering operation.
     const Command = union(enum) {
@@ -137,9 +138,12 @@ pub const Queue = struct {
     }
 
     /// Queues the given vertices to be drawn.
-    pub fn draw(self: *Queue, vertices: []const Vertex) !void {
+    pub fn draw(self: *Queue, vertices: []const Vertex) void {
         if (vertices.len > self.vertex_buffer.capacity - self.vertex_buffer.items.len) {
-            try self.vertex_buffer.ensureTotalCapacity(self.gpa, self.vertex_buffer.items.len + vertices.len);
+            self.vertex_buffer.ensureTotalCapacity(self.gpa, self.vertex_buffer.items.len + vertices.len) catch {
+                self.fail();
+                return;
+            };
 
             const gpu_vtx_buf = sokol.gfx.makeBuffer(.{
                 .label = @typeName(Queue) ++ "._gpu_vtx_buf",
@@ -156,17 +160,20 @@ pub const Queue = struct {
                 last_cmd.draw += @intCast(vertices.len);
                 return;
             };
-        try self.command_buffer.append(self.gpa, .{ .draw = @intCast(vertices.len) });
+        self.command_buffer.append(self.gpa, .{ .draw = @intCast(vertices.len) }) catch {
+            self.fail();
+            return;
+        };
     }
 
     /// Draws the given slice of the spritesheet with `pos` at its top-left
     /// corner.
-    pub fn drawSlice(self: *Queue, src: math.Rect(u8), pos: math.Vec2(i32)) !void {
-        try self.drawSliceStretch(src, .{ .x = pos.x, .y = pos.y, .w = src.w, .h = src.h });
+    pub fn drawSlice(self: *Queue, src: math.Rect(u8), pos: math.Vec2(i32)) void {
+        self.drawSliceStretch(src, .{ .x = pos.x, .y = pos.y, .w = src.w, .h = src.h });
     }
 
     /// Draws the given slice of the spritesheet stretched to fill `dst`.
-    pub fn drawSliceStretch(self: *Queue, src: math.Rect(u8), dst: math.Rect(i32)) !void {
+    pub fn drawSliceStretch(self: *Queue, src: math.Rect(u8), dst: math.Rect(i32)) void {
         const vertices: [4]Vertex = .{ .{
             .x = @floatFromInt(dst.x),
             .y = @floatFromInt(dst.y),
@@ -188,18 +195,18 @@ pub const Queue = struct {
             .u = src.x + src.w,
             .v = src.y + src.h,
         } };
-        try self.draw(&.{ vertices[0], vertices[1], vertices[3], vertices[0], vertices[3], vertices[2] });
+        self.draw(&.{ vertices[0], vertices[1], vertices[3], vertices[0], vertices[3], vertices[2] });
     }
 
     /// Draws the given slice of the spritesheet repeated to fill `dst`.
-    pub fn drawSliceRepeat(self: *Queue, src: math.Rect(u8), dst: math.Rect(i32)) !void {
+    pub fn drawSliceRepeat(self: *Queue, src: math.Rect(u8), dst: math.Rect(i32)) void {
         // TODO repeat
-        try self.drawSliceStretch(src, dst);
+        self.drawSliceStretch(src, dst);
     }
 
     /// Draws the given slice of the spritesheet stretched to fill `dst` while
     /// preserving the size of its borders.
-    pub fn drawSlice9Patch(self: *Queue, src: math.Rect(u8), border: math.Sides(u8), dst: math.Rect(i32)) !void {
+    pub fn drawSlice9Patch(self: *Queue, src: math.Rect(u8), border: math.Sides(u8), dst: math.Rect(i32)) void {
         const SlicePair = struct {
             src: struct { off: u8, len: u8 },
             dst: struct { off: i32, len: i32 },
@@ -228,7 +235,7 @@ pub const Queue = struct {
 
         for (h_slices) |h_slice|
             for (v_slices) |v_slice|
-                try self.drawSliceStretch(.{
+                self.drawSliceStretch(.{
                     .x = h_slice.src.off,
                     .y = v_slice.src.off,
                     .w = h_slice.src.len,
@@ -242,29 +249,29 @@ pub const Queue = struct {
     }
 
     /// Draws the given sprite with `pos` at its top-left corner.
-    pub fn drawSprite(self: *Queue, spr: Sprite, pos: math.Vec2(i32)) !void {
-        try self.drawSlice(Sprite.info.get(spr).rect, pos);
+    pub fn drawSprite(self: *Queue, spr: Sprite, pos: math.Vec2(i32)) void {
+        self.drawSlice(Sprite.info.get(spr).rect, pos);
     }
 
     /// Draws the given sprite stretched to fill `dst`.
-    pub fn drawSpriteStretch(self: *Queue, spr: Sprite, dst: math.Rect(i32)) !void {
-        try self.drawSliceStretch(Sprite.info.get(spr).rect, dst);
+    pub fn drawSpriteStretch(self: *Queue, spr: Sprite, dst: math.Rect(i32)) void {
+        self.drawSliceStretch(Sprite.info.get(spr).rect, dst);
     }
 
     /// Draws the given sprite repeated to fill `dst`.
-    pub fn drawSpriteRepeat(self: *Queue, spr: Sprite, dst: math.Rect(i32)) !void {
-        try self.drawSliceRepeat(Sprite.info.get(spr).rect, dst);
+    pub fn drawSpriteRepeat(self: *Queue, spr: Sprite, dst: math.Rect(i32)) void {
+        self.drawSliceRepeat(Sprite.info.get(spr).rect, dst);
     }
 
     /// Draws the given sprite stretched to fill `dst` while preserving the size
     /// of its borders.
-    pub fn drawSprite9Patch(self: *Queue, spr: Sprite, dst: math.Rect(i32)) !void {
+    pub fn drawSprite9Patch(self: *Queue, spr: Sprite, dst: math.Rect(i32)) void {
         const info = Sprite.info.get(spr);
-        try self.drawSlice9Patch(info.rect, info.border, dst);
+        self.drawSlice9Patch(info.rect, info.border, dst);
     }
 
     /// Draws the given string with `pos` at its top-left corner.
-    pub fn drawText(self: *Queue, text: []const u8, pos: math.Vec2(i32)) !void {
+    pub fn drawText(self: *Queue, text: []const u8, pos: math.Vec2(i32)) void {
         var x = pos.x;
 
         for (text) |char| {
@@ -279,43 +286,60 @@ pub const Queue = struct {
             };
 
             const spr_rect = Sprite.info.get(spr).rect;
-            try self.drawSlice(spr_rect, .{ .x = x, .y = pos.y });
+            self.drawSlice(spr_rect, .{ .x = x, .y = pos.y });
             x += spr_rect.w - 1;
         }
     }
 
     /// Sets the color at `index` in the palette to `color`.
-    pub fn recolor(self: *Queue, pairs: []const struct { Color.Index, Color }) !void {
-        try self.command_buffer.ensureUnusedCapacity(self.gpa, pairs.len + 1);
+    pub fn recolor(self: *Queue, pairs: []const struct { Color.Index, Color }) void {
+        self.command_buffer.ensureUnusedCapacity(self.gpa, pairs.len + 1) catch
+            self.fail();
         for (pairs) |pair|
             self.command_buffer.appendAssumeCapacity(.{ .recolor = .{ .index = pair[0], .color = pair[1] } });
         self.command_buffer.appendAssumeCapacity(.apply_palette);
     }
 
     /// Resets the palette to its initial state.
-    pub fn resetPalette(self: *Queue) !void {
-        try self.command_buffer.appendSlice(self.gpa, &.{ .reset_palette, .apply_palette });
+    pub fn resetPalette(self: *Queue) void {
+        self.command_buffer.appendSlice(self.gpa, &.{ .reset_palette, .apply_palette }) catch
+            self.fail();
     }
 
     /// Resets the palette to its initial state. Unlike `resetPalette`, the
     /// palette will not be visibly reset until the next call to `recolor` or
     /// `resetPalette`.
-    pub fn resetPaletteNoApply(self: *Queue) !void {
-        try self.command_buffer.append(self.gpa, .reset_palette);
+    pub fn resetPaletteNoApply(self: *Queue) void {
+        self.command_buffer.append(self.gpa, .reset_palette) catch
+            self.fail();
     }
 
     /// Clips subsequent drawing operations to the given rectangle.
-    pub fn clip(self: *Queue, rect: math.Rect(i32)) !void {
-        try self.command_buffer.append(self.gpa, .{ .clip = rect });
+    pub fn clip(self: *Queue, rect: math.Rect(i32)) void {
+        self.command_buffer.append(self.gpa, .{ .clip = rect }) catch
+            self.fail();
     }
 
     /// Ignores any previous clipping for subsequent drawing operations.
-    pub fn unclip(self: *Queue) !void {
-        try self.command_buffer.append(self.gpa, .unclip);
+    pub fn unclip(self: *Queue) void {
+        self.command_buffer.append(self.gpa, .unclip) catch
+            self.fail();
+    }
+
+    /// Records an error.
+    fn fail(self: *Queue) void {
+        @branchHint(.cold);
+        self._failed = true;
     }
 
     /// Submits all queued operations to be rendered and clears the queue.
-    pub fn flush(self: *Queue) void {
+    pub fn flush(self: *Queue) !void {
+        if (self._failed) {
+            @branchHint(.cold);
+            self._failed = false;
+            return error.OutOfMemory; // OOM is the only cause of `self._failed = true`
+        }
+
         if (self.vertex_buffer.items.len > 0)
             sokol.gfx.writeBufferTransient(.{
                 .src = .{ .data = .{
