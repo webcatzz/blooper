@@ -18,11 +18,23 @@ void main() {
 in vec2 frag_uv;
 out vec4 frag_color;
 
+struct Color {
+	vec4 value;
+};
+
 layout(binding = 0) uniform texture2D tex;
 layout(binding = 0) uniform sampler smp;
+layout(binding = 1) readonly buffer color_buffer {
+	Color colors[];
+};
+layout(binding = 2) uniform palette_uniform {
+	ivec4 palette[17];
+};
 
 void main() {
-    frag_color = texture(sampler2D(tex, smp), frag_uv / textureSize(sampler2D(tex, smp), 0));
+	float value = texture(sampler2D(tex, smp), frag_uv / textureSize(sampler2D(tex, smp), 0)).r;
+	uint index = uint(value * 256);
+    frag_color = colors[palette[index][0]].value;
 }
 @end
 

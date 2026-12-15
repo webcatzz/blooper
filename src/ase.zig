@@ -5,7 +5,16 @@ const std = @import("std");
 /// Options for reading an Aseprite file.
 pub const Options = struct {
     read_data: bool = false,
+    read_palette: bool = false,
     read_slices: bool = false,
+};
+
+/// An RGBA color.
+pub const Color = struct {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
 };
 
 /// A slice in an Aseprite file.
@@ -25,7 +34,7 @@ pub const Slice = struct {
 ///
 /// Purposefully enforces the following limitations:
 ///
-/// - Only supports RGBA sprites (i.e. color depth of 32bpp).
+/// - Only supports indexed sprites (i.e. color depth of 8bpp).
 /// - Only reads the first frame.
 /// - Only reads the bottom layer.
 /// - Ignores cels' z-indices.
@@ -44,12 +53,13 @@ pub fn read(reader: *std.Io.Reader, gpa: std.mem.Allocator, comptime opts: Optio
     width: u16,
     height: u16,
     data: if (opts.read_data) []u8 else void,
+    palette: if (opts.read_palette) []Color else void,
     slices: if (opts.read_slices) []Slice else void,
 } {
     // Based on the Aseprite file specs, commit #c9baf29
     // https://github.com/aseprite/aseprite/blob/main/docs/ase-file-specs.md
 
-    const bytes_per_pixel: u32 = 4;
+    const bytes_per_pixel = 1;
 
     // Reads header
 
@@ -61,24 +71,21 @@ pub fn read(reader: *std.Io.Reader, gpa: std.mem.Allocator, comptime opts: Optio
     const width = try reader.takeInt(u16, .little);
     const height = try reader.takeInt(u16, .little);
 
-    if (try reader.takeInt(u16, .little) != 32) // Checks color depth
+    if (try reader.takeInt(u16, .little) != 8) // Checks color depth
         return error.UnsupportedColorDepth;
 
     try reader.discardAll(114); // Discards rest of header
 
     // Sets up buffers
 
-    const data =
-        if (opts.read_data)
-            try gpa.alloc(u8, bytes_per_pixel * width * height)
-        else {};
+    const data = if (opts.read_data) try gpa.alloc(u8, bytes_per_pixel * width * height) else {};
     if (opts.read_data) @memset(data, 0);
     errdefer if (opts.read_data) gpa.free(data);
 
-    var slices =
-        if (opts.read_slices)
-            std.ArrayList(Slice).empty
-        else {};
+    var palette = if (opts.read_palette) std.ArrayList(Color).empty else {};
+    errdefer if (opts.read_palette) palette.deinit(gpa);
+
+    var slices = if (opts.read_slices) std.ArrayList(Slice).empty else {};
     errdefer if (opts.read_slices) slices.deinit(gpa);
 
     // Reads first frame header
@@ -141,6 +148,58 @@ pub fn read(reader: *std.Io.Reader, gpa: std.mem.Allocator, comptime opts: Optio
                 }
             },
 
+            0x0004 => { // Old palette chunk
+                if (!opts.read_palette) continue :chunk_switch 0;
+
+                const packet_count = try reader.takeInt(u16, .little);
+                var palette_entry_index: usize = 0;
+
+                for (0..packet_count) |_| {
+                    palette_entry_index += try reader.takeInt(u8, .little);
+                    var palette_entry_count: u16 = try reader.takeInt(u8, .little);
+                    if (palette_entry_count == 0) palette_entry_count = 256;
+
+                    try palette.resize(gpa, palette_entry_index + palette_entry_count);
+
+                    for (0..palette_entry_count) |_| {
+                        palette.items[palette_entry_index] = .{
+                            .r = try reader.takeInt(u8, .little),
+                            .g = try reader.takeInt(u8, .little),
+                            .b = try reader.takeInt(u8, .little),
+                            .a = 0xff,
+                        };
+                        palette_entry_index += 1;
+                    }
+                }
+            },
+
+            0x2019 => { // New palette chunk
+                if (!opts.read_palette) continue :chunk_switch 0;
+
+                const palette_size = try reader.takeInt(u32, .little);
+                const first_palette_entry_index = try reader.takeInt(u32, .little);
+                const last_palette_entry_index = try reader.takeInt(u32, .little);
+                try reader.discardAll(8); // Discards reserved bytes
+
+                try palette.resize(gpa, palette_size);
+
+                for (first_palette_entry_index..last_palette_entry_index + 1) |palette_entry_index| {
+                    const palette_entry_flags = try reader.takeInt(u16, .little);
+
+                    palette.items[palette_entry_index] = .{
+                        .r = try reader.takeInt(u8, .little),
+                        .g = try reader.takeInt(u8, .little),
+                        .b = try reader.takeInt(u8, .little),
+                        .a = try reader.takeInt(u8, .little),
+                    };
+
+                    if (palette_entry_flags & 1 != 0) {
+                        const palette_entry_name_len = try reader.takeInt(u16, .little);
+                        try reader.discardAll(palette_entry_name_len); // Discards palette entry name
+                    }
+                }
+            },
+
             0x2022 => { // Slice chunk
                 if (!opts.read_slices) continue :chunk_switch 0;
 
@@ -196,6 +255,7 @@ pub fn read(reader: *std.Io.Reader, gpa: std.mem.Allocator, comptime opts: Optio
         .width = width,
         .height = height,
         .data = if (opts.read_data) data else {},
+        .palette = if (opts.read_palette) try palette.toOwnedSlice(gpa) else {},
         .slices = if (opts.read_slices) try slices.toOwnedSlice(gpa) else {},
     };
 }

@@ -31,19 +31,30 @@ pub const scale = 3;
 
 /// A queue of rendering operations.
 pub const Queue = struct {
-    cmd_buf: std.ArrayList(Command) = .empty,
-    vtx_buf: std.ArrayList(Vertex) = .empty,
+    command_buffer: std.ArrayList(Command) = .empty,
+    vertex_buffer: std.ArrayList(Vertex) = .empty,
     gpa: std.mem.Allocator,
-    _gpu_vtx_buf: sokol.gfx.Buffer,
-    _gpu_img: sokol.gfx.Image,
+    _gpu_vertex_buffer: sokol.gfx.Buffer,
+    _gpu_image: sokol.gfx.Image,
     _gpu_view: sokol.gfx.View,
     _gpu_sampler: sokol.gfx.Sampler,
+    _gpu_color_buffer: sokol.gfx.Buffer,
+    _gpu_color_buffer_view: sokol.gfx.View,
     _gpu_pipeline: sokol.gfx.Pipeline,
 
     /// A rendering operation.
     const Command = union(enum) {
+        /// Draws the next *n* vertices from the vertex buffer.
         draw: u32,
+        /// Sets the color at `index` in the palette to `color`.
+        recolor: struct { index: Color.Index, color: Color },
+        /// Resets the palette to its initial state.
+        reset_palette,
+        /// Applies the palette to subsequent rendering operations.
+        apply_palette,
+        /// Sets the clipping rectangle.
         clip: math.Rect(i32),
+        /// Removes the clipping rectangle.
         unclip,
     };
 
@@ -63,27 +74,32 @@ pub const Queue = struct {
     /// `deinit`.
     pub fn init(gpa: std.mem.Allocator, io: std.Io) !Queue {
         const vtx_buf = sokol.gfx.makeBuffer(.{
-            .label = @typeName(Queue) ++ "._gpu_vtx_buf",
+            .label = "Vertex buffer",
             .size = @sizeOf(Vertex),
             .usage = .{ .vertex_buffer = true, .write_transient = true },
         });
 
-        const img = try loadSpritesheet(gpa, io);
+        const spritesheet = try loadSpritesheet(gpa, io);
 
         const view = sokol.gfx.makeView(.{
-            .label = @typeName(Queue) ++ "._gpu_view",
-            .texture = .{ .image = img },
+            .label = "Spritesheet view",
+            .texture = .{ .image = spritesheet.image },
         });
 
         const sampler = sokol.gfx.makeSampler(.{
-            .label = @typeName(Queue) ++ "._gpu_sampler",
+            .label = "Spritesheet sampler",
+        });
+
+        const color_buffer_view = sokol.gfx.makeView(.{
+            .label = "Palette colors view",
+            .storage_buffer = .{ .buffer = spritesheet.color_buffer },
         });
 
         const shader = sokol.gfx.makeShader(shd.basicShaderDesc(sokol.gfx.queryBackend()));
 
         const pipeline = sokol.gfx.makePipeline(init: {
             var desc: sokol.gfx.PipelineDesc = .{};
-            desc.label = @typeName(Queue) ++ "._gpu_pipeline";
+            desc.label = "Pipeline";
             desc.shader = shader;
             desc.layout.attrs[shd.ATTR_basic_vert_pos] = .{ .format = .FLOAT2 };
             desc.layout.attrs[shd.ATTR_basic_vert_uv] = .{ .format = .FLOAT2 };
@@ -95,10 +111,12 @@ pub const Queue = struct {
 
         return .{
             .gpa = gpa,
-            ._gpu_vtx_buf = vtx_buf,
-            ._gpu_img = img,
+            ._gpu_vertex_buffer = vtx_buf,
+            ._gpu_image = spritesheet.image,
             ._gpu_view = view,
             ._gpu_sampler = sampler,
+            ._gpu_color_buffer = spritesheet.color_buffer,
+            ._gpu_color_buffer_view = color_buffer_view,
             ._gpu_pipeline = pipeline,
         };
     }
@@ -107,36 +125,38 @@ pub const Queue = struct {
     ///
     /// The queue should not be used after calling this function.
     pub fn deinit(self: *Queue) void {
-        self.cmd_buf.deinit(self.gpa);
-        self.vtx_buf.deinit(self.gpa);
-        sokol.gfx.destroyBuffer(self._gpu_vtx_buf);
-        sokol.gfx.destroyImage(self._gpu_img);
+        self.command_buffer.deinit(self.gpa);
+        self.vertex_buffer.deinit(self.gpa);
+        sokol.gfx.destroyBuffer(self._gpu_vertex_buffer);
+        sokol.gfx.destroyImage(self._gpu_image);
         sokol.gfx.destroyView(self._gpu_view);
         sokol.gfx.destroySampler(self._gpu_sampler);
+        sokol.gfx.destroyBuffer(self._gpu_color_buffer);
+        sokol.gfx.destroyView(self._gpu_color_buffer_view);
         sokol.gfx.destroyPipeline(self._gpu_pipeline);
     }
 
     /// Queues the given vertices to be drawn.
     pub fn draw(self: *Queue, vertices: []const Vertex) !void {
-        if (vertices.len > self.vtx_buf.capacity - self.vtx_buf.items.len) {
-            try self.vtx_buf.ensureTotalCapacity(self.gpa, self.vtx_buf.items.len + vertices.len);
+        if (vertices.len > self.vertex_buffer.capacity - self.vertex_buffer.items.len) {
+            try self.vertex_buffer.ensureTotalCapacity(self.gpa, self.vertex_buffer.items.len + vertices.len);
 
             const gpu_vtx_buf = sokol.gfx.makeBuffer(.{
                 .label = @typeName(Queue) ++ "._gpu_vtx_buf",
                 .usage = .{ .vertex_buffer = true, .write_transient = true },
-                .size = self.vtx_buf.capacity * @sizeOf(Vertex),
+                .size = self.vertex_buffer.capacity * @sizeOf(Vertex),
             });
-            sokol.gfx.destroyBuffer(self._gpu_vtx_buf);
-            self._gpu_vtx_buf = gpu_vtx_buf;
+            sokol.gfx.destroyBuffer(self._gpu_vertex_buffer);
+            self._gpu_vertex_buffer = gpu_vtx_buf;
         }
-        self.vtx_buf.appendSliceAssumeCapacity(vertices);
+        self.vertex_buffer.appendSliceAssumeCapacity(vertices);
 
-        if (self.cmd_buf.lastPtr()) |last_cmd|
+        if (self.command_buffer.lastPtr()) |last_cmd|
             if (last_cmd.* == .draw) {
                 last_cmd.draw += @intCast(vertices.len);
                 return;
             };
-        try self.cmd_buf.append(self.gpa, .{ .draw = @intCast(vertices.len) });
+        try self.command_buffer.append(self.gpa, .{ .draw = @intCast(vertices.len) });
     }
 
     /// Draws the given slice of the spritesheet with `pos` at its top-left
@@ -264,25 +284,45 @@ pub const Queue = struct {
         }
     }
 
+    /// Sets the color at `index` in the palette to `color`.
+    pub fn recolor(self: *Queue, pairs: []const struct { Color.Index, Color }) !void {
+        try self.command_buffer.ensureUnusedCapacity(self.gpa, pairs.len + 1);
+        for (pairs) |pair|
+            self.command_buffer.appendAssumeCapacity(.{ .recolor = .{ .index = pair[0], .color = pair[1] } });
+        self.command_buffer.appendAssumeCapacity(.apply_palette);
+    }
+
+    /// Resets the palette to its initial state.
+    pub fn resetPalette(self: *Queue) !void {
+        try self.command_buffer.appendSlice(self.gpa, &.{ .reset_palette, .apply_palette });
+    }
+
+    /// Resets the palette to its initial state. Unlike `resetPalette`, the
+    /// palette will not be visibly reset until the next call to `recolor` or
+    /// `resetPalette`.
+    pub fn resetPaletteNoApply(self: *Queue) !void {
+        try self.command_buffer.append(self.gpa, .reset_palette);
+    }
+
     /// Clips subsequent drawing operations to the given rectangle.
     pub fn clip(self: *Queue, rect: math.Rect(i32)) !void {
-        try self.cmd_buf.append(self.gpa, .{ .clip = rect });
+        try self.command_buffer.append(self.gpa, .{ .clip = rect });
     }
 
     /// Ignores any previous clipping for subsequent drawing operations.
     pub fn unclip(self: *Queue) !void {
-        try self.cmd_buf.append(self.gpa, .unclip);
+        try self.command_buffer.append(self.gpa, .unclip);
     }
 
     /// Submits all queued operations to be rendered and clears the queue.
     pub fn flush(self: *Queue) void {
-        if (self.vtx_buf.items.len > 0)
+        if (self.vertex_buffer.items.len > 0)
             sokol.gfx.writeBufferTransient(.{
                 .src = .{ .data = .{
-                    .ptr = self.vtx_buf.items.ptr,
-                    .size = self.vtx_buf.items.len * @sizeOf(Vertex),
+                    .ptr = self.vertex_buffer.items.ptr,
+                    .size = self.vertex_buffer.items.len * @sizeOf(Vertex),
                 } },
-                .dst = .{ .buffer = self._gpu_vtx_buf },
+                .dst = .{ .buffer = self._gpu_vertex_buffer },
             })
         else {
             @branchHint(.cold);
@@ -301,22 +341,50 @@ pub const Queue = struct {
         sokol.gfx.applyPipeline(self._gpu_pipeline);
 
         var bindings: sokol.gfx.Bindings = .{};
-        bindings.vertex_buffers[0] = self._gpu_vtx_buf;
+        bindings.vertex_buffers[0] = self._gpu_vertex_buffer;
         bindings.views[shd.VIEW_tex] = self._gpu_view;
         bindings.samplers[shd.SMP_smp] = self._gpu_sampler;
+        bindings.views[shd.VIEW_color_buffer] = self._gpu_color_buffer_view;
         sokol.gfx.applyBindings(bindings);
+
+        const default_palette = comptime init: {
+            var default_palette: [17][4]i32 = undefined;
+            for (&default_palette, 0..) |*entry, i|
+                entry[0] = @intCast(i);
+            break :init default_palette;
+        };
+        var palette = default_palette;
 
         sokol.gfx.applyUniforms(shd.UB_vert_uniform, .{
             .ptr = &shd.VertUniform{ .scale_mult = .{ scale / sokol.app.widthf(), scale / sokol.app.heightf() } },
             .size = @sizeOf(shd.VertUniform),
         });
+        sokol.gfx.applyUniforms(shd.UB_palette_uniform, .{
+            .ptr = &shd.PaletteUniform{ .palette = palette },
+            .size = @sizeOf(shd.PaletteUniform),
+        });
 
         var vtx_i: u32 = 0;
-        for (self.cmd_buf.items) |cmd|
-            switch (cmd) {
+        for (self.command_buffer.items) |command|
+            switch (command) {
                 .draw => |vtx_count| {
                     sokol.gfx.draw(vtx_i, vtx_count, 1);
                     vtx_i += vtx_count;
+                },
+
+                .recolor => |args| {
+                    palette[@backingInt(args.index)][0] = @backingInt(args.color);
+                },
+
+                .reset_palette => {
+                    palette = default_palette;
+                },
+
+                .apply_palette => {
+                    sokol.gfx.applyUniforms(shd.UB_palette_uniform, .{
+                        .ptr = &palette,
+                        .size = @sizeOf(@TypeOf(palette)),
+                    });
                 },
 
                 .clip => |rect| {
@@ -346,8 +414,8 @@ pub const Queue = struct {
         sokol.gfx.endPass();
         sokol.gfx.commit();
 
-        self.cmd_buf.clearRetainingCapacity();
-        self.vtx_buf.clearRetainingCapacity();
+        self.command_buffer.clearRetainingCapacity();
+        self.vertex_buffer.clearRetainingCapacity();
     }
 };
 
@@ -360,49 +428,14 @@ pub const Sprite = enum {
     blank,
 
     panel,
-    panel_inset,
-    panel_ticks_v,
-    tab_active,
-    tab_inactive,
-    button,
-    button_hovered,
-    button_active,
-    button_icon_play,
-    button_icon_stop,
-    switch_off,
-    switch_on,
-    field,
-    field_hovered,
-    field_cursor,
-    dropdown,
-    dropdown_hovered,
-    dropdown_active,
-
-    scroll_track,
-    scroll_thumb,
-    scroll_ticks_v,
-    scroll_ticks_h,
-
-    note_red,
-    note_yellow,
-    note_green,
-    note_blue,
-    note_purple,
-    pitch_highlight,
-    sect_red,
-    sect_yellow,
-    sect_green,
-    sect_blue,
-    sect_purple,
-    sect_note_red,
-    sect_note_yellow,
-    sect_note_green,
-    sect_note_blue,
-    sect_note_purple,
-    chan_tab,
-    chan_icon_note,
-    playhead,
     outline,
+
+    icon_melody,
+    icon_audio,
+    icon_modulation,
+    icon_search,
+
+    sect,
 
     font_exclamation,
     font_quote,
@@ -511,6 +544,35 @@ pub const Sprite = enum {
     };
 };
 
+pub const Color = enum {
+    transparent,
+    black,
+    navy,
+    dark_brown,
+    light_brown,
+    dark_yellow,
+    light_yellow,
+    white,
+    light_blue,
+    light_green,
+    dark_blue,
+    dark_green,
+    dark_gray,
+    dark_red,
+    purple,
+    light_gray,
+    light_red,
+
+    pub const Index = enum(u8) {
+        _,
+
+        /// Returns the index of `color` in the default palette map.
+        pub fn default(color: Color) Index {
+            return @fromBackingInt(@backingInt(color));
+        }
+    };
+};
+
 /// Returns the width of the rendering viewport, in pixels.
 pub fn width() i32 {
     return @divTrunc(sokol.app.width(), scale);
@@ -522,29 +584,42 @@ pub fn height() i32 {
 }
 
 /// Loads the spritesheet.
-fn loadSpritesheet(gpa: std.mem.Allocator, io: std.Io) !sokol.gfx.Image {
+fn loadSpritesheet(gpa: std.mem.Allocator, io: std.Io) !struct {
+    image: sokol.gfx.Image,
+    color_buffer: sokol.gfx.Buffer,
+} {
     const file = try std.Io.Dir.cwd().openFile(io, "res/spr.aseprite", .{});
     defer file.close(io);
     var file_buf: [32]u8 = undefined;
     var file_reader = file.reader(io, &file_buf);
 
-    const img = try ase.read(&file_reader.interface, gpa, .{ .read_data = true });
+    const img = try ase.read(&file_reader.interface, gpa, .{ .read_data = true, .read_palette = true });
     defer gpa.free(img.data);
+    defer gpa.free(img.palette);
 
-    const gpu_img = sokol.gfx.makeImage(.{
-        .label = "spr",
+    const gpu_image = sokol.gfx.makeImage(.{
+        .label = "spritesheet",
         .type = ._2D,
+        .pixel_format = .R8,
         .width = img.width,
         .height = img.height,
-        .usage = .{ .write_unsealed = true },
+        .data = .{ .ptr = img.data.ptr, .size = img.data.len },
     });
 
-    sokol.gfx.writeImageUnsealed(.{
-        .src = .{ .data = .{ .ptr = img.data.ptr, .size = img.data.len } },
-        .dst = .{ .image = gpu_img },
+    var colors: [17][4]f32 = undefined;
+    for (&colors, img.palette) |*color_f32, color_u8| {
+        color_f32[0] = @as(f32, color_u8.r) / 255;
+        color_f32[1] = @as(f32, color_u8.g) / 255;
+        color_f32[2] = @as(f32, color_u8.b) / 255;
+        color_f32[3] = @as(f32, color_u8.a) / 255;
+    }
+
+    const gpu_colors = sokol.gfx.makeBuffer(.{
+        .label = "palette",
+        .size = @sizeOf(@TypeOf(colors)),
+        .usage = .{ .storage_buffer = true },
+        .data = .{ .ptr = &colors, .size = @sizeOf(@TypeOf(colors)) },
     });
 
-    sokol.gfx.sealImage(gpu_img);
-
-    return gpu_img;
+    return .{ .image = gpu_image, .color_buffer = gpu_colors };
 }
