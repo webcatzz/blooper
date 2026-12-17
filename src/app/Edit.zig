@@ -17,10 +17,12 @@ redo_stack: std.ArrayList(Change) = .empty,
 gpa: std.mem.Allocator,
 
 pub const Channel = struct {
+    name: std.ArrayList(u8) = .empty,
     is_muted: bool = false,
     sects: std.ArrayList(Section) = .empty,
 
     pub fn deinit(self: *Channel, gpa: std.mem.Allocator) void {
+        self.name.deinit(gpa);
         self.sects.deinit(gpa);
     }
 };
