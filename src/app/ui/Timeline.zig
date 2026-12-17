@@ -1,5 +1,6 @@
 //! Allows editing a track's channels and sections.
 
+const action = @import("../action.zig");
 const core = @import("core");
 const Ctx = @import("../Ctx.zig");
 const Edit = @import("../Edit.zig");
@@ -14,15 +15,17 @@ scroll: math.Vec2(f32) = .zero,
 /// The current user selection.
 sel: Selection = .none,
 
+/// The width of the timeline's skeleton.
+skeleton_width: i32 = 50,
+
 /// The width used to represent a tick, in pixels.
 const tick_width = 0.5;
 /// The height of a channel, in pixels.
-const chan_h = 16;
-/// The width of a channel's tab, in pixels.
-const chan_tab_w = 12;
+const chan_height = 10;
 /// The maximum distance from the horizontal edges of a section that, when
 /// receiving input, will begin resizing the section rather than moving it.
 const sect_edge_width = 2;
+const top_bar_height = 10;
 
 /// A position in a channel.
 const ChannelPos = struct { chan_i: u16, tick: u64 };
@@ -47,157 +50,262 @@ const Selection = union(enum) {
 };
 
 /// Draws the timeline.
-pub fn draw(self: *const Timeline, ctx: Ctx, ui: *Ui) !void {
-    try ui.addScrollbars(
-        self.scroll.trunc(i32),
-        .{ .x = fullW(ctx.edit), .y = fullH(ctx.edit) },
-        .wrapCtx(@constCast(self), respondVScrollbar),
-        .wrapCtx(@constCast(self), respondHScrollbar),
-    );
+pub fn draw(
+    self: *const Timeline,
+    ui: *Ui,
+    ctx: Ctx,
+    rect: math.Rect(i32),
+) !void {
+    try drawSkeleton(ui, ctx, .{ .x = rect.x, .y = rect.y, .w = self.skeleton_width, .h = rect.h }, @trunc(self.scroll.y));
+    try self.drawBody(ui, ctx, .{ .x = rect.x + self.skeleton_width, .y = rect.y, .w = rect.w - self.skeleton_width, .h = rect.h });
 
-    try ui.inset();
-    try ui.flag(.{
-        .x = ui.rect.x + chan_tab_w,
-        .y = ui.rect.y,
-        .w = ui.rect.w - chan_tab_w,
-        .h = ui.rect.h,
-    }, .wrapCtx(@constCast(self), respond));
-    try ui.clip(ui.rect);
+    // try ui.addScrollbars(
+    //     self.scroll.trunc(i32),
+    //     .{ .x = fullW(ctx.edit), .y = fullH(ctx.edit) },
+    //     .wrapCtx(@constCast(self), respondVScrollbar),
+    //     .wrapCtx(@constCast(self), respondHScrollbar),
+    // );
 
-    const min_chan_i: u16 = @trunc(self.scroll.y / chan_h);
-    const max_chan_i = @min(min_chan_i + @as(u16, @intCast(@divTrunc(ui.rect.h, chan_h))) + 1, ctx.edit.chans.items.len);
+    // try ui.inset();
+    // try ui.flag(.{
+    //     .x = ui.rect.x + chan_tab_w,
+    //     .y = ui.rect.y,
+    //     .w = ui.rect.w - chan_tab_w,
+    //     .h = ui.rect.h,
+    // }, .wrapCtx(@constCast(self), respond));
+    // try ui.clip(ui.rect);
 
-    const rect = ui.rect;
+    // const min_chan_i: u16 = @trunc(self.scroll.y / chan_h);
+    // const max_chan_i = @min(min_chan_i + @as(u16, @intCast(@divTrunc(ui.rect.h, chan_h))) + 1, ctx.edit.chans.items.len);
 
-    for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i| {
-        const y = self.yFromChannel(@intCast(chan_i), rect.y);
+    // const rect = ui.rect;
 
-        // Draws channel tab
+    // for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i| {
+    //     const y = self.yFromChannel(@intCast(chan_i), rect.y);
 
-        const tab_rect: math.Rect(i32) = .{
-            .x = rect.x,
-            .y = y,
-            .w = chan_tab_w,
-            .h = chan_h,
-        };
+    //     // Draws channel tab
 
-        try ui.queue.drawSprite9Patch(.chan_tab, tab_rect);
-        try ui.queue.drawSprite(.chan_icon_note, tab_rect.pos().add(tab_rect.size().sub(core.render.Sprite.info.get(.chan_icon_note).rect.size().coerce(i32)).divTrunc(.all(2))));
-        try ui.flag(tab_rect, .noop);
+    //     const tab_rect: math.Rect(i32) = .{
+    //         .x = rect.x,
+    //         .y = y,
+    //         .w = chan_tab_w,
+    //         .h = chan_h,
+    //     };
 
-        // Draws sections
+    //     try ui.queue.drawSprite9Patch(.chan_tab, tab_rect);
+    //     try ui.queue.drawSprite(.chan_icon_note, tab_rect.pos().add(tab_rect.size().sub(core.render.Sprite.info.get(.chan_icon_note).rect.size().coerce(i32)).divTrunc(.all(2))));
+    //     try ui.flag(tab_rect, .noop);
 
-        try ui.clip(.{
-            .x = rect.x + chan_tab_w,
-            .y = y,
-            .w = rect.w - chan_tab_w,
-            .h = chan_h,
-        });
+    //     // Draws sections
 
-        for (chan.sects.items) |sect| {
-            const x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x);
-            const sect_w = widthFromTicks(sect.last_tick - sect.first_tick);
+    //     try ui.clip(.{
+    //         .x = rect.x + chan_tab_w,
+    //         .y = y,
+    //         .w = rect.w - chan_tab_w,
+    //         .h = chan_h,
+    //     });
 
-            try ui.queue.drawSprite9Patch(.sect_red, .{
-                .x = x,
-                .y = y,
-                .w = sect_w,
-                .h = chan_h,
-            });
+    //     for (chan.sects.items) |sect| {
+    //         const x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x);
+    //         const sect_w = widthFromTicks(sect.last_tick - sect.first_tick);
 
-            // const notes = ctx.edit.patterns[sect.pat_i].notes;
-            // if (notes.len == 0) continue;
+    //         try ui.queue.drawSprite9Patch(.sect_red, .{
+    //             .x = x,
+    //             .y = y,
+    //             .w = sect_w,
+    //             .h = chan_h,
+    //         });
 
-            // var min_pitch = notes[0].pitch;
-            // var max_pitch = min_pitch;
-            // for (notes[1..]) |note| {
-            //     min_pitch = @min(min_pitch, note.pitch);
-            //     max_pitch = @max(max_pitch, note.pitch);
-            // }
+    //         // const notes = ctx.edit.patterns[sect.pat_i].notes;
+    //         // if (notes.len == 0) continue;
 
-            // const inner_y = y + 3;
-            // const inner_h = chan_h - 6;
-            // const pitch_height = inner_h / (@as(f32, max_pitch - min_pitch) + 1);
+    //         // var min_pitch = notes[0].pitch;
+    //         // var max_pitch = min_pitch;
+    //         // for (notes[1..]) |note| {
+    //         //     min_pitch = @min(min_pitch, note.pitch);
+    //         //     max_pitch = @max(max_pitch, note.pitch);
+    //         // }
 
-            // try ui.clip(.{
-            //     .x = x,
-            //     .y = inner_y,
-            //     .w = sect_w,
-            //     .h = inner_h,
-            // });
+    //         // const inner_y = y + 3;
+    //         // const inner_h = chan_h - 6;
+    //         // const pitch_height = inner_h / (@as(f32, max_pitch - min_pitch) + 1);
 
-            // for (notes) |note|
-            //     if (note.first_tick <= sect.last_tick - sect.first_tick)
-            //         try ui.queue.drawSprite9Patch(.sect_note_red, .{
-            //             .x = x + widthFromTicks(note.first_tick),
-            //             .y = inner_y + @as(i32, @trunc((max_pitch - note.pitch) * pitch_height)),
-            //             .w = widthFromTicks(note.last_tick - note.first_tick),
-            //             .h = @ceil(pitch_height),
-            //         });
+    //         // try ui.clip(.{
+    //         //     .x = x,
+    //         //     .y = inner_y,
+    //         //     .w = sect_w,
+    //         //     .h = inner_h,
+    //         // });
 
-            // try ui.unclip();
-        }
+    //         // for (notes) |note|
+    //         //     if (note.first_tick <= sect.last_tick - sect.first_tick)
+    //         //         try ui.queue.drawSprite9Patch(.sect_note_red, .{
+    //         //             .x = x + widthFromTicks(note.first_tick),
+    //         //             .y = inner_y + @as(i32, @trunc((max_pitch - note.pitch) * pitch_height)),
+    //         //             .w = widthFromTicks(note.last_tick - note.first_tick),
+    //         //             .h = @ceil(pitch_height),
+    //         //         });
 
-        try ui.unclip();
-    }
+    //         // try ui.unclip();
+    //     }
 
-    // Draws selection outline
+    //     try ui.unclip();
+    // }
+
+    // // Draws selection outline
+
+    // switch (self.sel) {
+    //     .none => {},
+
+    //     .sect, .sect_start, .sect_end => |coords| {
+    //         const sect = ctx.edit.chans.items[coords.chan_i].sects.items[coords.sect_i];
+    //         try ui.queue.drawSprite9Patch(.outline, .{
+    //             .x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x) - 2,
+    //             .y = self.yFromChannel(coords.chan_i, rect.y) - 2,
+    //             .w = widthFromTicks(sect.last_tick - sect.first_tick) + 4,
+    //             .h = chan_h + 4,
+    //         });
+    //     },
+    // }
+}
+
+/// Draws the list of channels.
+fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) !void {
+    try drawSkeletonTopBar(ui, rect.x, rect.y, rect.w);
+
+    const full_rect: math.Rect(i32) = .{ .x = rect.x, .y = rect.y + top_bar_height, .w = rect.w, .h = rect.h - top_bar_height };
+    const main_rect = full_rect.shrink(.all(1));
+    try ui.clip(full_rect);
+
+    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, y_scroll, @truncate(ctx.edit.chans.items.len));
+    for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
+        try drawSkeletonChannel(
+            ui,
+            chan,
+            main_rect.x,
+            main_rect.y - y_scroll + @as(i32, @intCast(chan_i)) * chan_height,
+            main_rect.w,
+        );
+
+    ui.unclip();
+}
+
+fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) !void {
+    const search_inset = 1;
+
+    ui.queue.drawSpriteStretch(.panel_square, .{ .x = x, .y = y, .w = width, .h = top_bar_height });
+
+    try ui.field(.{
+        .text = "",
+        .placeholder = "Search",
+        .x = x + search_inset,
+        .y = y + search_inset,
+        .width = width - search_inset * 2,
+    });
+}
+
+fn drawSkeletonChannel(ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32) !void {
+    const inset = 1;
+    const icon_size = 8;
+    const gap = 1;
+
+    const icon_rect: math.Rect(i32) = .{ .x = x + inset, .y = y + inset, .w = icon_size, .h = icon_size };
+    ui.queue.drawSprite9Patch(.panel, icon_rect);
+    ui.queue.drawSprite(.icon_melody, icon_rect.pos());
+
+    try ui.field(.{
+        .text = chan.name.items,
+        .placeholder = "Name",
+        .x = x + inset + icon_size + gap,
+        .y = y + inset,
+        .width = width - icon_size - gap - inset * 2,
+    });
+}
+
+/// Draws the sections of each channel.
+fn drawBody(
+    self: *const Timeline,
+    ui: *Ui,
+    ctx: Ctx,
+    rect: math.Rect(i32),
+) !void {
+    try drawBodyTopBar(ui, rect.x, rect.y, rect.w, @trunc(self.scroll.x));
+
+    const full_rect: math.Rect(i32) = .{ .x = rect.x, .y = rect.y + top_bar_height, .w = rect.w, .h = rect.h - top_bar_height };
+    const main_rect = full_rect.shrink(.all(1));
+    try ui.clip(full_rect);
+    try ui.flag(full_rect, .with(@constCast(self), respondBody));
+
+    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.chans.items.len));
+    for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
+        try self.drawBodyChannel(
+            ui,
+            chan,
+            main_rect.x,
+            main_rect.y + @as(i32, @intCast(chan_i)) * chan_height - @as(i32, @trunc(self.scroll.y)),
+            main_rect.w,
+        );
+
+    ui.unclip();
+
+    try ui.clip(full_rect.grow(.all(1)));
 
     switch (self.sel) {
         .none => {},
 
         .sect, .sect_start, .sect_end => |coords| {
             const sect = ctx.edit.chans.items[coords.chan_i].sects.items[coords.sect_i];
-            try ui.queue.drawSprite9Patch(.outline, .{
-                .x = chan_tab_w + self.xFromTick(sect.first_tick, rect.x) - 2,
-                .y = self.yFromChannel(coords.chan_i, rect.y) - 2,
-                .w = widthFromTicks(sect.last_tick - sect.first_tick) + 4,
-                .h = chan_h + 4,
+            ui.queue.drawSprite9Patch(.outline, .{
+                .x = self.xFromTick(sect.first_tick, main_rect.x) - 1,
+                .y = self.yFromChannel(coords.chan_i, main_rect.y) - 1,
+                .w = widthFromTicks(sect.last_tick - sect.first_tick) + 2,
+                .h = chan_height + 2,
             });
         },
     }
+
+    ui.unclip();
 }
 
-/// Draws the list of channels.
-pub fn drawSkeleton(
-    self: *const Timeline,
-    ctx: Ctx,
-    ui: *Ui,
-    rect: math.Rect(i32),
-    min_chan_i: u16,
-    max_chan_i: u16,
-) !void {
-    _ = self;
-    _ = ctx;
-    _ = ui;
-    _ = rect;
-    _ = min_chan_i;
-    _ = max_chan_i;
+fn drawBodyTopBar(ui: *Ui, x: i32, y: i32, width: i32, x_scroll: i32) !void {
+    const rect: math.Rect(i32) = .{ .x = x, .y = y, .w = width, .h = top_bar_height };
+
+    ui.queue.drawSpriteStretch(.panel_square, rect);
+
+    // try ui.clip(rect);
+
+    _ = x_scroll;
+
+    // ui.unclip();
 }
 
-/// Draws the sections of each channel.
-pub fn drawBody(
-    self: *const Timeline,
-    ctx: Ctx,
-    ui: *Ui,
-    rect: math.Rect(i32),
-    min_chan_i: u16,
-    max_chan_i: u16,
-) !void {
-    _ = self;
-    _ = ctx;
-    _ = ui;
-    _ = rect;
-    _ = min_chan_i;
-    _ = max_chan_i;
+fn drawBodyChannel(self: *const Timeline, ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32) !void {
+    const min_tick = ticksFromWidth(@trunc(self.scroll.x));
+    const max_tick = ticksFromWidth(width);
+
+    for (chan.sects.items[chan.partition(min_tick)..]) |sect| {
+        if (sect.first_tick > max_tick) break;
+        try drawBodySection(ui, self.xFromTick(sect.first_tick, x), y, widthFromTicks(sect.duration()));
+    }
+}
+
+fn drawBodySection(ui: *Ui, x: i32, y: i32, width: i32) !void {
+    ui.queue.drawSprite9Patch(.sect, .{ .x = x, .y = y, .w = width, .h = chan_height });
+}
+
+/// Returns the minimum and maximum indices of visible channels.
+fn visibleChannelRange(height: i32, y_scroll: i32, max_i: u16) struct { u16, u16 } {
+    const min_chan_i: u16 = @intCast(@divTrunc(y_scroll, chan_height));
+    const max_chan_i = min_chan_i + @as(u16, @intCast(@divTrunc(height, chan_height))) + 1;
+    return .{ @min(min_chan_i, max_i), @min(max_chan_i, max_i) };
 }
 
 /// Called when the timeline receives input.
-pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
-    switch (ctx.input.last_event) {
+pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.Rect(i32)) !void {
+    switch (input.last_event) {
         .button => {
-            if (ctx.input.wasJustActivated(.accept))
-                switch (self.pick(ctx.edit, ctx.input.cur_pos, rect.pos())) {
+            if (input.wasJustActivated(.accept))
+                switch (self.pick(ctx.edit, input.cursor_pos, rect.pos())) {
                     .none => self.sel = .none,
 
                     .chan => |chan_pos| {
@@ -212,7 +320,7 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
                     .sect_start => |sect_coords| self.sel = .{ .sect_start = sect_coords },
                     .sect_end => |sect_coords| self.sel = .{ .sect_end = sect_coords },
                 }
-            else if (ctx.input.wasJustActivated(.remove))
+            else if (input.wasJustActivated(.remove))
                 switch (self.sel) {
                     .sect, .sect_start, .sect_end => |sect_coords| {
                         ctx.edit.removeSection(sect_coords.chan_i, sect_coords.sect_i);
@@ -224,16 +332,16 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
         },
 
         .cursor => {
-            if (ctx.input.isActive(.accept))
+            if (input.isActive(.accept))
                 switch (self.sel) {
                     .sect => |sect_coords| {
                         const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
-                        if (ctx.input.cur_motion.x < 0) {
-                            const tick_offset = @min(sect.first_tick, ticksFromWidth(ctx.input.cur_motion.x));
+                        if (input.cursor_motion.x < 0) {
+                            const tick_offset = @min(sect.first_tick, ticksFromWidth(input.cursor_motion.x));
                             sect.first_tick -= tick_offset;
                             sect.last_tick -= tick_offset;
                         } else {
-                            const tick_offset = ticksFromWidth(ctx.input.cur_motion.x);
+                            const tick_offset = ticksFromWidth(input.cursor_motion.x);
                             sect.first_tick += tick_offset;
                             sect.last_tick += tick_offset;
                         }
@@ -241,12 +349,12 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
 
                     .sect_start => |sect_coords| {
                         const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
-                        sect.first_tick = @min(sect.last_tick, self.tickFromX(ctx.input.cur_pos.x, rect.x));
+                        sect.first_tick = @min(sect.last_tick, self.tickFromX(input.cursor_pos.x, rect.x));
                     },
 
                     .sect_end => |sect_coords| {
                         const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
-                        sect.last_tick = @max(sect.first_tick, self.tickFromX(ctx.input.cur_pos.x, rect.x));
+                        sect.last_tick = @max(sect.first_tick, self.tickFromX(input.cursor_pos.x, rect.x));
                     },
 
                     else => {},
@@ -263,20 +371,20 @@ pub fn respond(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
 }
 
 /// Called when the vertical scrollbar receives input.
-fn respondVScrollbar(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
-    if (ctx.input.isActive(.accept))
-        self.scroll.y = @floatFromInt(@divTrunc((ctx.input.cur_pos.y - rect.y) * fullH(ctx.edit), rect.h));
+fn respondVScrollbar(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.Rect(i32)) !void {
+    if (input.isActive(.accept))
+        self.scroll.y = @floatFromInt(@divTrunc((input.cursor_pos.y - rect.y) * fullH(ctx.edit), rect.h));
 }
 
 /// Called when the horizontal scrollbar receives input.
-fn respondHScrollbar(self: *Timeline, ctx: *Ctx, rect: math.Rect(i32)) !void {
-    if (ctx.input.isActive(.accept))
-        self.scroll.x = @as(f32, @floatFromInt(@divTrunc((ctx.input.cur_pos.x - rect.x) * fullW(ctx.edit), rect.w)));
+fn respondHScrollbar(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.Rect(i32)) !void {
+    if (input.isActive(.accept))
+        self.scroll.x = @as(f32, @floatFromInt(@divTrunc((input.cursor_pos.x - rect.x) * fullW(ctx.edit), rect.w)));
 }
 
 /// Called when the play button receives input.
-fn respondPlayButton(_: *void, ctx: *Ctx, _: math.Rect(i32)) !void {
-    if (ctx.input.wasJustActivated(.accept)) {
+fn respondPlayButton(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)) !void {
+    if (input.wasJustActivated(.accept)) {
         ctx.is_playing = !ctx.is_playing;
         ctx.synth.seek(0);
     }
@@ -295,7 +403,7 @@ fn fullW(track: Edit) i32 {
 
 /// Returns the full height of a timeline displaying the given track.
 fn fullH(track: Edit) i32 {
-    return @as(i32, @intCast(track.chans.items.len)) * chan_h;
+    return @as(i32, @intCast(track.chans.items.len)) * chan_height;
 }
 
 /// Returns the cursor target at the given position.
@@ -333,21 +441,21 @@ fn widthFromTicks(ticks: u64) i32 {
 }
 
 /// Returns the tick at the given x-coordinate.
-fn tickFromX(self: Timeline, x: i32, rect_x: i32) u64 {
-    return ticksFromWidth(x - rect_x + @as(i32, @trunc(self.scroll.x)));
+fn tickFromX(self: Timeline, x: i32, x_offset: i32) u64 {
+    return ticksFromWidth(x - x_offset + @as(i32, @trunc(self.scroll.x)));
 }
 
 /// Returns the x-coordinate of the given tick.
-fn xFromTick(self: Timeline, tick: u64, rect_x: i32) i32 {
-    return rect_x - @as(i32, @trunc(self.scroll.x)) + widthFromTicks(tick);
+fn xFromTick(self: Timeline, tick: u64, x_offset: i32) i32 {
+    return x_offset - @as(i32, @trunc(self.scroll.x)) + widthFromTicks(tick);
 }
 
 /// Returns the pitch at the given y-coordinate.
-fn channelFromY(self: Timeline, y: i32, rect_y: i32) u16 {
-    return @truncate(@max(y - rect_y + @as(i32, @trunc(self.scroll.y)), 0) / chan_h);
+fn channelFromY(self: Timeline, y: i32, y_offset: i32) u16 {
+    return @truncate(@max(y - y_offset + @as(i32, @trunc(self.scroll.y)), 0) / chan_height);
 }
 
 /// Returns the y-coordinate of the given pitch.
-fn yFromChannel(self: Timeline, chan_i: u16, rect_y: i32) i32 {
-    return rect_y - @as(i32, @trunc(self.scroll.y)) + @as(i32, chan_i) * chan_h;
+fn yFromChannel(self: Timeline, chan_i: u16, y_offset: i32) i32 {
+    return y_offset - @as(i32, @trunc(self.scroll.y)) + @as(i32, chan_i) * chan_height;
 }
