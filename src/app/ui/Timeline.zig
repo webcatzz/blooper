@@ -171,6 +171,8 @@ pub fn draw(
 
 /// Draws the list of channels.
 fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) !void {
+    ui.queue.drawSpriteStretch(.panel_square, rect);
+
     try drawSkeletonTopBar(ui, rect.x, rect.y, rect.w);
 
     const full_rect: math.Rect(i32) = .{ .x = rect.x, .y = rect.y + top_bar_height, .w = rect.w, .h = rect.h - top_bar_height };
@@ -192,8 +194,6 @@ fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) !void {
 
 fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) !void {
     const search_inset = 1;
-
-    ui.queue.drawSpriteStretch(.panel_square, .{ .x = x, .y = y, .w = width, .h = top_bar_height });
 
     try ui.field(.{
         .text = "",
@@ -235,6 +235,7 @@ fn drawBody(
     const main_rect = full_rect.shrink(.all(1));
     try ui.clip(full_rect);
     try ui.flag(full_rect, .with(@constCast(self), respondBody));
+    ui.queue.drawSprite9Patch(.panel_inset, full_rect);
 
     const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.chans.items.len));
     for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
@@ -245,10 +246,6 @@ fn drawBody(
             main_rect.y + @as(i32, @intCast(chan_i)) * chan_height - @as(i32, @trunc(self.scroll.y)),
             main_rect.w,
         );
-
-    ui.unclip();
-
-    try ui.clip(full_rect.grow(.all(1)));
 
     switch (self.sel) {
         .none => {},

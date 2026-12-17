@@ -454,9 +454,9 @@ pub const Sprite = enum {
     panel,
     panel_hover,
     panel_square,
+    panel_inset,
     outline,
     window,
-    window_top_bar,
     window_close_button,
     window_close_button_hover,
 
