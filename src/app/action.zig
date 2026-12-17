@@ -20,7 +20,7 @@ pub const Action = enum {
 
     quit,
 
-    dbg_toggle_draw_ui_flags,
+    toggle_draw_ui_flags,
 };
 
 /// A physical button binding for an action.
@@ -68,7 +68,7 @@ pub const State = struct {
 
         .quit = .{ .{ .button = .key_w, .modifiers = .{ .super = true } }, null },
 
-        .dbg_toggle_draw_ui_flags = .{ .{ .button = .key_9 }, null },
+        .toggle_draw_ui_flags = .{ .{ .button = .key_9 }, null },
     });
 
     /// Records the given input event.

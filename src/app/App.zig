@@ -6,6 +6,7 @@ const action = @import("action.zig");
 const core = @import("core");
 const Ctx = @import("Ctx.zig");
 const Edit = @import("Edit.zig");
+const math = @import("math");
 const PianoRoll = @import("ui/PianoRoll.zig");
 const std = @import("std");
 const Timeline = @import("ui/Timeline.zig");
@@ -15,35 +16,29 @@ const App = @This();
 
 /// Application state.
 ctx: Ctx,
-
-/// The UI system.
-ui: Ui = .{},
-/// A queue of rendering operations for the next frame.
-render_queue: core.render.Queue,
+/// UI state.
+ui: Ui,
 /// An intermediary buffer used to synthesize audio.
 synth_buf: []f32,
 
-/// Piano roll state.
-piano_roll: PianoRoll = .{},
 /// Timeline state.
 timeline: Timeline = .{},
 
 /// Initializes the app.
 pub fn init(gpa: std.mem.Allocator, io: std.Io) !App {
-    var render_queue: core.render.Queue = try .init(gpa, io);
-    errdefer render_queue.deinit();
+    var ctx: Ctx = try .init(gpa);
+    errdefer ctx.deinit();
+
+    var ui: Ui = try .init(gpa, io);
+    errdefer ui.deinit();
 
     const synth_buf = try gpa.alloc(f32, 1024);
     errdefer gpa.free(synth_buf);
 
-    const ctx: Ctx = try .init(gpa);
-    errdefer ctx.deinit();
-
     return .{
+        .ui = ui,
         .ctx = ctx,
-        .render_queue = render_queue,
         .synth_buf = synth_buf,
-        .piano_roll = .{ .pat_i = 0 },
     };
 }
 
@@ -52,7 +47,6 @@ pub fn deinit(self: *App) void {
     self.ctx.gpa.free(self.synth_buf);
     self.ctx.deinit();
     self.ui.deinit();
-    self.render_queue.deinit();
     self.* = undefined;
 }
 
@@ -60,15 +54,13 @@ pub fn deinit(self: *App) void {
 pub fn iter(self: *App) !void {
     // Draws UI
 
-    self.ui.clear(
-        .{ .w = core.render.width(), .h = core.render.height() },
-        &self.ctx.input,
-        &self.render_queue,
-    );
+    const rect: math.Rect(i32) = .{ .w = core.render.width(), .h = core.render.height() };
 
-    try self.timeline.draw(self.ctx, &self.ui);
+    self.ui.clear();
 
-    self.ui.queue.flush();
+    try self.timeline.draw(&self.ui, self.ctx, rect);
+
+    try self.ui.flush();
 
     // Streams audio
 
@@ -85,12 +77,13 @@ pub fn iter(self: *App) !void {
 
 /// Updates the app's state in response to input.
 pub fn respond(self: *App, comptime event_type: core.input.Event.Type, event: core.input.Event.of(event_type)) !void {
-    self.ctx.input.record(event_type, event);
+    self.ui.input.record(event_type, event);
 
-    if (event_type == .button) {
-        if (self.ctx.input.wasJustActivated(.quit))
+    if (event_type == .button)
+        if (self.ui.input.wasJustActivated(.quit)) {
             core.loop.quit();
-    }
+            return;
+        };
 
     try self.ui.respond(&self.ctx);
 }

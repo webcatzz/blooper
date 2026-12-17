@@ -9,9 +9,6 @@ const Ctx = @This();
 
 /// The currently edited track.
 edit: Edit,
-/// The current input state.
-input: action.State = .{},
-
 /// A synthesizer used to play tracks.
 synth: synth_mod.Synth = .{},
 /// If `true`, `synth` should play the track in `edit`.

@@ -113,6 +113,7 @@ pub fn build(b: *std.Build) !void {
         .imports = &.{
             .{ .name = "core", .module = core_mod },
             .{ .name = "math", .module = math_mod },
+            .{ .name = "opts", .module = opts_mod },
             .{ .name = "synth", .module = synth_mod },
         },
     });
