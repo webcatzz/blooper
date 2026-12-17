@@ -250,23 +250,23 @@ pub const Queue = struct {
 
     /// Draws the given sprite with `pos` at its top-left corner.
     pub fn drawSprite(self: *Queue, spr: Sprite, pos: math.Vec2(i32)) void {
-        self.drawSlice(Sprite.info.get(spr).rect, pos);
+        self.drawSlice(spr.info().rect, pos);
     }
 
     /// Draws the given sprite stretched to fill `dst`.
     pub fn drawSpriteStretch(self: *Queue, spr: Sprite, dst: math.Rect(i32)) void {
-        self.drawSliceStretch(Sprite.info.get(spr).rect, dst);
+        self.drawSliceStretch(spr.info().rect, dst);
     }
 
     /// Draws the given sprite repeated to fill `dst`.
     pub fn drawSpriteRepeat(self: *Queue, spr: Sprite, dst: math.Rect(i32)) void {
-        self.drawSliceRepeat(Sprite.info.get(spr).rect, dst);
+        self.drawSliceRepeat(spr.info().rect, dst);
     }
 
     /// Draws the given sprite stretched to fill `dst` while preserving the size
     /// of its borders.
     pub fn drawSprite9Patch(self: *Queue, spr: Sprite, dst: math.Rect(i32)) void {
-        const info = Sprite.info.get(spr);
+        const info = spr.info();
         self.drawSlice9Patch(info.rect, info.border, dst);
     }
 
@@ -285,7 +285,7 @@ pub const Queue = struct {
                 else => continue,
             };
 
-            const spr_rect = Sprite.info.get(spr).rect;
+            const spr_rect = spr.info().rect;
             self.drawSlice(spr_rect, .{ .x = x, .y = pos.y });
             x += spr_rect.w - 1;
         }
@@ -452,7 +452,25 @@ pub const Sprite = enum {
     blank,
 
     panel,
+    panel_hover,
+    panel_square,
     outline,
+    window,
+    window_top_bar,
+    window_close_button,
+    window_close_button_hover,
+
+    cursor_normal,
+    cursor_pointer,
+    cursor_ibeam,
+    cursor_grab,
+    cursor_grabbing,
+    cursor_resize_left,
+    cursor_resize_right,
+    cursor_resize_up,
+    cursor_resize_down,
+    cursor_resize_horizontal,
+    cursor_resize_vertical,
 
     icon_melody,
     icon_audio,
@@ -460,6 +478,7 @@ pub const Sprite = enum {
     icon_search,
 
     sect,
+    timeline_ticks,
 
     font_exclamation,
     font_quote,
@@ -558,14 +577,18 @@ pub const Sprite = enum {
 
     dbg_ui_flag_border,
 
-    /// Descriptions of each sprite.
-    pub const info: std.EnumArray(Sprite, Info) = .init(@import("spr"));
+    const info_array: std.EnumArray(Sprite, Info) = .init(@import("spr"));
 
     /// A description of a sprite.
     const Info = struct {
         rect: math.Rect(u8),
         border: math.Sides(u8),
     };
+
+    /// Returns a description of `sprite`.
+    pub fn info(sprite: Sprite) Info {
+        return info_array.get(sprite);
+    }
 };
 
 pub const Color = enum {

@@ -58,9 +58,9 @@ pub fn main(init: std.process.Init) !void {
             slice.w,
             slice.h,
             slice.center_x,
-            slice.w - (slice.center_x + slice.center_w),
+            slice.w -| (slice.center_x + slice.center_w),
             slice.center_y,
-            slice.h - (slice.center_y + slice.center_h),
+            slice.h -| (slice.center_y + slice.center_h),
         });
     try writer.writeAll("}\n");
     try writer.flush();
