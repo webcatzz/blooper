@@ -124,15 +124,16 @@ pub fn build(b: *std.Build) !void {
         .root_module = app_mod,
     });
 
-    var app_art = b.addRunArtifact(app_exe);
+    b.installArtifact(app_exe);
+
+    const app_run = b.addRunArtifact(app_exe);
+    app_run.step.dependOn(b.getInstallStep());
 
     // Steps
 
     const run_step = b.step("run", "Run the app");
-    run_step.dependOn(&spr_art.step);
-    run_step.dependOn(&app_art.step);
+    run_step.dependOn(&app_run.step);
 
     const ck_step = b.step("check", "Analyze code without compiling");
-    ck_step.dependOn(&spr_art.step);
     ck_step.dependOn(&app_exe.step);
 }
