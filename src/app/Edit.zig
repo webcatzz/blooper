@@ -25,11 +25,24 @@ pub const Channel = struct {
         self.name.deinit(gpa);
         self.sects.deinit(gpa);
     }
+
+    /// Returns the index of the first section intersecting the given tick.
+    pub fn partition(self: Channel, tick: u64) u16 {
+        return @intCast(std.sort.partitionPoint(Section, self.sects.items, tick, struct {
+            fn predicate(tick_: u64, sect: Section) bool {
+                return sect.last_tick < tick_;
+            }
+        }.predicate));
+    }
 };
 
 pub const Section = struct {
     first_tick: u64,
     last_tick: u64,
+
+    pub fn duration(self: Section) u64 {
+        return self.last_tick - self.first_tick;
+    }
 };
 
 /// A discrete change.
