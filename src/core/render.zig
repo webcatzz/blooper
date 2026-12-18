@@ -80,7 +80,12 @@ pub const Queue = struct {
             .usage = .{ .vertex_buffer = true, .write_transient = true },
         });
 
-        const spritesheet = try loadSpritesheet(gpa, io);
+        const exe_path = try std.process.executableDirPathAlloc(io, gpa);
+        defer gpa.free(exe_path);
+        const app_dir = try std.Io.Dir.openDirAbsolute(io, std.fs.path.dirname(exe_path) orelse exe_path, .{});
+        defer app_dir.close(io);
+
+        const spritesheet = try loadSpritesheet(gpa, io, app_dir);
 
         const view = sokol.gfx.makeView(.{
             .label = "Spritesheet view",
@@ -631,11 +636,11 @@ pub fn height() i32 {
 }
 
 /// Loads the spritesheet.
-fn loadSpritesheet(gpa: std.mem.Allocator, io: std.Io) !struct {
+fn loadSpritesheet(gpa: std.mem.Allocator, io: std.Io, exe_dir: std.Io.Dir) !struct {
     image: sokol.gfx.Image,
     color_buffer: sokol.gfx.Buffer,
 } {
-    const file = try std.Io.Dir.cwd().openFile(io, "res/spr.aseprite", .{});
+    const file = try exe_dir.openFile(io, "res/spr.aseprite", .{});
     defer file.close(io);
     var file_buf: [32]u8 = undefined;
     var file_reader = file.reader(io, &file_buf);

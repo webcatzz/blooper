@@ -126,6 +126,7 @@ pub fn build(b: *std.Build) !void {
     });
 
     b.installArtifact(app_exe);
+    b.installFile("res/spr.aseprite", "res/spr.aseprite");
 
     const app_run = b.addRunArtifact(app_exe);
     app_run.step.dependOn(b.getInstallStep());
