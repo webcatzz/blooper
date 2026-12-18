@@ -6,6 +6,7 @@ const opts = @import("opts");
 const render = @import("render.zig");
 const sokol = @import("sokol");
 const std = @import("std");
+const ztracy = @import("ztracy");
 
 /// `true` if the program is being compiled for Wasm.
 const is_wasm = builtin.target.cpu.arch.isWasm();
@@ -28,7 +29,7 @@ var threaded_io: std.Io.Threaded = undefined;
 ///
 /// This variable only has an effect if the program is compiled with
 /// `-Ddev=true` (default in `.debug` builds).
-var enable_dbg_ui: bool = true;
+var enable_debug_ui: bool = false;
 
 /// Runs the application defined by `T`.
 ///
@@ -133,6 +134,8 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
         }
 
         fn sokolFrame() callconv(.c) void {
+            ztracy.FrameMark();
+
             if (isDebugUiEnabled()) {
                 sokol.imgui.newFrame(.{
                     .width = sokol.app.width(),
@@ -154,6 +157,9 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
                 sokol.imgui.flush();
             }
 
+            const iter_zone = ztracy.ZoneN(@src(), "iter");
+            defer iter_zone.End();
+
             state.iter() catch {
                 if (@errorReturnTrace()) |trace|
                     std.debug.dumpErrorReturnTrace(trace);
@@ -163,13 +169,14 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
         }
 
         fn sokolEvent(event: [*c]const sokol.app.Event) callconv(.c) void {
-            if (opts.dev) {
-                if (event.*.type == .KEY_DOWN and
-                    !event.*.key_repeat and
-                    event.*.key_code == .GRAVE_ACCENT)
-                    enable_dbg_ui = !enable_dbg_ui;
+            const respond_zone = ztracy.ZoneN(@src(), "respond");
+            defer respond_zone.End();
 
-                if (enable_dbg_ui) {
+            if (opts.dev) {
+                if (event.*.type == .KEY_DOWN and event.*.key_code == .GRAVE_ACCENT and !event.*.key_repeat)
+                    enable_debug_ui = !enable_debug_ui;
+
+                if (enable_debug_ui) {
                     sokol.appimgui.trackEvent(event.*);
                     if (sokol.imgui.handleEvent(event.*))
                         return;
@@ -244,7 +251,7 @@ pub fn quit() void {
 
 /// Returns `true` if debug UI should be processed.
 pub fn isDebugUiEnabled() bool {
-    return opts.dev and enable_dbg_ui;
+    return opts.dev and enable_debug_ui;
 }
 
 /// Returns the button ID corresponding to the given Sokol keycode, or `null`.

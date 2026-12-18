@@ -9,11 +9,23 @@ pub fn build(b: *std.Build) !void {
     // Options
 
     const dev = b.option(bool, "dev", "Compile with development tools") orelse (optimize == .debug);
+    const use_tracy = b.option(bool, "tracy", "Compile with the Tracy profiler") orelse false;
 
     const opts = b.addOptions();
     opts.addOption(bool, "dev", dev);
+    opts.addOption(bool, "use_tracy", use_tracy);
 
     const opts_mod = opts.createModule();
+
+    // Tracy
+
+    const ztracy = b.dependency("ztracy", .{
+        .enable_ztracy = use_tracy,
+        .callstack = 64,
+    });
+
+    const ztracy_mod = ztracy.module("root");
+    const ztracy_art = ztracy.artifact("tracy");
 
     // Math module
 
@@ -101,8 +113,11 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "shd", .module = shd_mod },
             .{ .name = "sokol", .module = sokol_mod },
             .{ .name = "spr", .module = spr_mod },
+            .{ .name = "ztracy", .module = ztracy_mod },
         },
     });
+
+    core_mod.linkLibrary(ztracy_art);
 
     // App module
 
@@ -117,6 +132,11 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "synth", .module = synth_mod },
         },
     });
+
+    if (dev) {
+        app_mod.addImport("sokol", sokol_mod);
+        app_mod.addImport("imgui", imgui_mod);
+    }
 
     // App executable
 
