@@ -379,7 +379,7 @@ pub const Queue = struct {
             .action = init: {
                 var pass_action: sokol.gfx.PassAction = .{};
                 pass_action.colors[0].load_action = .CLEAR;
-                pass_action.colors[0].clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
+                pass_action.colors[0].clear_value = .{ .r = 0.0196, .g = 0.0157, .b = 0.0118, .a = 1 };
                 break :init pass_action;
             },
         });
