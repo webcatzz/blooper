@@ -47,12 +47,20 @@ pub const Queue = struct {
     const Command = union(enum) {
         /// Draws the next *n* vertices from the vertex buffer.
         draw: u32,
+
+        /// Samples a repeating slice in subsequent commands rather than the
+        /// full spritesheet.
+        enable_repeat: math.Rect(u8),
+        /// Samples the full spritesheet in subsequent commands.
+        disable_repeat,
+
         /// Sets the color at `index` in the palette to `color`.
         recolor: struct { index: Color.Index, color: Color },
         /// Resets the palette to its initial state.
         reset_palette,
-        /// Applies the palette to subsequent rendering operations.
+        /// Applies the palette to subsequent commands.
         apply_palette,
+
         /// Sets the clipping rectangle.
         clip: math.Rect(i32),
         /// Removes the clipping rectangle.
@@ -107,8 +115,8 @@ pub const Queue = struct {
             var desc: sokol.gfx.PipelineDesc = .{};
             desc.label = "Pipeline";
             desc.shader = shader;
-            desc.layout.attrs[shd.ATTR_basic_vert_pos] = .{ .format = .FLOAT2 };
-            desc.layout.attrs[shd.ATTR_basic_vert_uv] = .{ .format = .FLOAT2 };
+            desc.layout.attrs[shd.ATTR_basic_vert_pos_px] = .{ .format = .FLOAT2 };
+            desc.layout.attrs[shd.ATTR_basic_vert_uv_px] = .{ .format = .FLOAT2 };
             desc.colors[0].blend.enabled = true;
             desc.colors[0].blend.src_factor_rgb = .SRC_ALPHA;
             desc.colors[0].blend.dst_factor_rgb = .ONE_MINUS_SRC_ALPHA;
@@ -205,8 +213,17 @@ pub const Queue = struct {
 
     /// Draws the given slice of the spritesheet repeated to fill `dst`.
     pub fn drawSliceRepeat(self: *Queue, src: math.Rect(u8), dst: math.Rect(i32)) void {
-        // TODO repeat
-        self.drawSliceStretch(src, dst);
+        self.command_buffer.ensureUnusedCapacity(self.gpa, 8) catch {
+            self.fail();
+            return;
+        };
+
+        self.command_buffer.appendAssumeCapacity(.{ .enable_repeat = src });
+        // TODO: there's no real reason the dimensions of `dst` must be within
+        // `u8` range other than the fact that the public api wants dimensions
+        // in that range. define a private function to avoid this?
+        self.drawSliceStretch(.{ .x = src.x, .y = src.y, .w = @intCast(dst.w), .h = @intCast(dst.h) }, dst);
+        self.command_buffer.appendAssumeCapacity(.disable_repeat);
     }
 
     /// Draws the given slice of the spritesheet stretched to fill `dst` while
@@ -384,9 +401,13 @@ pub const Queue = struct {
         };
         var palette = default_palette;
 
-        sokol.gfx.applyUniforms(shd.UB_vert_uniform, .{
-            .ptr = &shd.VertUniform{ .scale_mult = .{ scale / sokol.app.widthf(), scale / sokol.app.heightf() } },
-            .size = @sizeOf(shd.VertUniform),
+        sokol.gfx.applyUniforms(shd.UB_scale_uniform, .{
+            .ptr = &shd.ScaleUniform{ .scale = .{ scale / sokol.app.widthf(), scale / sokol.app.heightf() } },
+            .size = @sizeOf(shd.ScaleUniform),
+        });
+        sokol.gfx.applyUniforms(shd.UB_repeat_uniform, .{
+            .ptr = &shd.RepeatUniform{ .repeat_offset = .{ 0, 0 }, .repeat_size = .{ 255, 255 } },
+            .size = @sizeOf(shd.RepeatUniform),
         });
         sokol.gfx.applyUniforms(shd.UB_palette_uniform, .{
             .ptr = &shd.PaletteUniform{ .palette = palette },
@@ -399,6 +420,20 @@ pub const Queue = struct {
                 .draw => |vtx_count| {
                     sokol.gfx.draw(vtx_i, vtx_count, 1);
                     vtx_i += vtx_count;
+                },
+
+                .enable_repeat => |rect| {
+                    sokol.gfx.applyUniforms(shd.UB_repeat_uniform, .{
+                        .ptr = &shd.RepeatUniform{ .repeat_offset = .{ rect.x, rect.y }, .repeat_size = .{ rect.w, rect.h } },
+                        .size = @sizeOf(shd.RepeatUniform),
+                    });
+                },
+
+                .disable_repeat => {
+                    sokol.gfx.applyUniforms(shd.UB_repeat_uniform, .{
+                        .ptr = &shd.RepeatUniform{ .repeat_offset = .{ 0, 0 }, .repeat_size = .{ 255, 255 } },
+                        .size = @sizeOf(shd.RepeatUniform),
+                    });
                 },
 
                 .recolor => |args| {
@@ -464,6 +499,10 @@ pub const Sprite = enum {
     window,
     window_close_button,
     window_close_button_hover,
+
+    dither_1,
+    dither_2,
+    dither_3,
 
     cursor_normal,
     cursor_pointer,
