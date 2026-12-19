@@ -89,5 +89,19 @@ pub fn respond(self: *App, comptime event_type: core.input.Event.Type, event: co
 }
 
 pub fn iterDebugUi(self: *App) !void {
-    _ = self;
+    const ig = @import("imgui");
+    const sokol = @import("sokol");
+
+    _ = ig.igBeginMainMenuBar();
+
+    sokol.appimgui.drawMenu("sokol-app");
+    sokol.gfximgui.drawMenu("sokol-gfx");
+
+    if (ig.igBeginMenu("ui")) {
+        _ = ig.igMenuItemBoolPtr("draw input regions", "", @ptrCast(@constCast(&self.ui.draw_flags)), true);
+
+        ig.igEndMenu();
+    }
+
+    ig.igEndMainMenuBar();
 }

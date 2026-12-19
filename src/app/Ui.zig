@@ -210,9 +210,6 @@ pub fn flag(ui: *Ui, rect: math.Rect(i32), callback: InputCallback) !void {
 ///
 /// You may want to call this after calling `ui.input.record`.
 pub fn respond(ui: *Ui, ctx: *Ctx) !void {
-    if (opts.dev and ui.input.wasJustActivated(.toggle_draw_ui_flags))
-        ui.draw_flags = !ui.draw_flags;
-
     const rects: []math.Rect(i32) = ui.input_regions.items(.rect);
     var i = rects.len - 1;
     while (true) {
