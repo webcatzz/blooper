@@ -131,6 +131,8 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "opts", .module = opts_mod },
             .{ .name = "synth", .module = synth_mod },
         },
+
+        .strip = if (use_tracy) false else null,
     });
 
     if (dev) {
@@ -151,10 +153,18 @@ pub fn build(b: *std.Build) !void {
     const app_run = b.addRunArtifact(app_exe);
     app_run.step.dependOn(b.getInstallStep());
 
+    const bundle_dsym = b.addSystemCommand(&.{ "dsymutil", "zig-out/bin/blooper" });
+    bundle_dsym.step.dependOn(b.getInstallStep());
+    const app_profile_run = b.addSystemCommand(&.{ "sudo", "zig-out/bin/blooper" });
+    app_profile_run.step.dependOn(&bundle_dsym.step);
+
     // Steps
 
     const run_step = b.step("run", "Run the app");
     run_step.dependOn(&app_run.step);
+
+    const profile_step = b.step("profile", "Profile the app");
+    profile_step.dependOn(&app_profile_run.step);
 
     const ck_step = b.step("check", "Analyze code without compiling");
     ck_step.dependOn(&app_exe.step);
