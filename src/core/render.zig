@@ -520,6 +520,7 @@ pub const Sprite = enum {
     icon_audio,
     icon_modulation,
     icon_search,
+    icon_add,
 
     sect,
     timeline_ticks,

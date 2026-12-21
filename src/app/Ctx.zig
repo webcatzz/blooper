@@ -20,11 +20,8 @@ gpa: std.mem.Allocator,
 ///
 /// The context is owned by the caller and should be freed by calling `deinit`.
 pub fn init(gpa: std.mem.Allocator) !Ctx {
-    var edit: Edit = try .init(gpa);
-
-    try edit.insertChannel(0);
-    try edit.insertChannel(1);
-    _ = try edit.insertSection(0, .{ .first_tick = 0, .last_tick = 255 });
+    const edit: Edit = try .init(gpa);
+    errdefer edit.deinit();
 
     return .{
         .edit = edit,

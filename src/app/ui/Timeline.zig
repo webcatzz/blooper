@@ -191,16 +191,30 @@ fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) !void {
 }
 
 fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) !void {
-    const search_inset = 1;
+    const search_x_inset = 2;
+    const search_y_inset = 1;
 
     ui.queue.drawSpriteStretch(.panel_square, .{ .x = x, .y = y, .w = width, .h = top_bar_height });
+
+    try ui.iconButton(.{
+        .icon = .icon_add,
+        .x = x + search_x_inset,
+        .y = y + search_y_inset,
+        .callback = .wrap(struct {
+            fn callback(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)) !void {
+                if (input.wasJustActivated(.accept))
+                    try ctx.edit.insertChannel(@intCast(ctx.edit.chans.items.len));
+            }
+        }.callback),
+    });
 
     try ui.field(.{
         .text = "",
         .placeholder = "Search",
-        .x = x + search_inset,
-        .y = y + search_inset,
-        .width = width - search_inset * 2,
+        .x = x + search_x_inset + Ui.icon_size + 1,
+        .y = y + search_y_inset,
+        .width = width - search_x_inset * 2 - Ui.icon_size - 1,
+        .callback = .noop,
     });
 }
 
@@ -219,6 +233,7 @@ fn drawSkeletonChannel(ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32) 
         .x = x + inset + icon_size + gap,
         .y = y + inset,
         .width = width - icon_size - gap - inset * 2,
+        .callback = .noop,
     });
 }
 
@@ -234,7 +249,7 @@ fn drawBody(
     const full_rect: math.Rect(i32) = .{ .x = rect.x, .y = rect.y + top_bar_height, .w = rect.w, .h = rect.h - top_bar_height };
     const main_rect = full_rect.shrink(.all(1));
     try ui.clip(full_rect);
-    try ui.flag(full_rect, .with(@constCast(self), respondBody));
+    try ui.flag(full_rect, .{ .callback = .with(@constCast(self), respondBody) });
 
     const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.chans.items.len));
     for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
