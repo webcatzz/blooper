@@ -34,11 +34,17 @@ draw_flags: bool = false,
 
 pub const field_height = 8;
 pub const field_text_x_inset = 2;
+pub const icon_size = 8;
 
 /// A rectangular region with an associated input callback.
 const InputRegion = struct {
     rect: math.Rect(i32),
-    callback: InputCallback,
+    options: InputOptions,
+};
+
+const InputOptions = struct {
+    callback: InputCallback = .noop,
+    pass_through: bool = false,
 };
 
 /// An input callback.
@@ -51,7 +57,7 @@ const InputCallback = struct {
 
     /// A no-op callback.
     pub const noop: InputCallback = .wrap(struct {
-        fn noop(_: *anyopaque, _: action.State, _: *Ctx, _: math.Rect(i32)) !void {}
+        fn noop(_: *void, _: action.State, _: *Ctx, _: math.Rect(i32)) !void {}
     }.noop);
 
     /// Wraps the given function in a callback, without external context.
@@ -109,32 +115,18 @@ pub fn clear(ui: *Ui) void {
     ui.input_regions.clearRetainingCapacity();
 }
 
-pub fn button(self: *Ui, options: struct {
+pub fn iconButton(ui: *Ui, options: struct {
     icon: core.render.Sprite,
     x: i32,
     y: i32,
+    callback: InputCallback,
 }) !void {
-    const height = 8;
-    const text_x_offset = 2;
+    const rect: math.Rect(i32) = .{ .x = options.x, .y = options.y, .w = icon_size, .h = icon_size };
 
-    const rect: math.Rect(i32) = .{ .x = options.x, .y = options.y, .w = options.width, .h = height };
+    ui.queue.drawSprite9Patch(if (ui.isHovered(rect)) .panel_hover else .panel, rect);
+    ui.queue.drawSprite(options.icon, rect.pos());
 
-    if (rect.contains(self.input.cursor_pos))
-        self.queue.recolor(&.{ .{ .default(.transparent), .navy }, .{ .default(.navy), .dark_gray } });
-    self.queue.drawSprite9Patch(.panel, rect);
-    self.queue.resetPaletteNoApply();
-
-    if (options.text.len == 0 or options.is_disabled)
-        self.queue.recolor(&.{
-            .{ .default(.navy), .navy },
-            .{ .default(.white), .light_gray },
-            .{ .default(.light_gray), .dark_gray },
-        });
-    self.queue.drawText(if (options.text.len > 0) options.text else options.placeholder, .{ .x = rect.x + text_x_offset, .y = rect.y });
-
-    self.queue.resetPalette();
-
-    try self.flag(rect, options.callback);
+    try ui.flag(rect, .{ .callback = options.callback });
 }
 
 pub fn field(ui: *Ui, options: struct {
@@ -144,6 +136,7 @@ pub fn field(ui: *Ui, options: struct {
     x: i32,
     y: i32,
     width: i32,
+    callback: InputCallback,
 }) !void {
     const rect: math.Rect(i32) = .{ .x = options.x, .y = options.y, .w = options.width, .h = field_height };
 
@@ -155,8 +148,9 @@ pub fn field(ui: *Ui, options: struct {
             .{ .default(.light_gray), .dark_gray },
         });
     ui.queue.drawText(if (options.text.len > 0) options.text else options.placeholder, .{ .x = rect.x + field_text_x_inset, .y = rect.y });
-
     ui.queue.resetPalette();
+
+    try ui.flag(rect, .{ .callback = options.callback });
 }
 
 /// Clips subsequent drawing operations to the given rectangle.
@@ -202,8 +196,8 @@ pub fn isHovered(ui: Ui, rect: math.Rect(i32)) bool {
 /// remain valid until the next call to `clear`; in particular, the callback
 /// context should not be moved or modified in any way that would invalidate the
 /// `callback.ctx` pointer.
-pub fn flag(ui: *Ui, rect: math.Rect(i32), callback: InputCallback) !void {
-    try ui.input_regions.append(ui.queue.gpa, .{ .rect = rect, .callback = callback });
+pub fn flag(ui: *Ui, rect: math.Rect(i32), options: InputOptions) !void {
+    try ui.input_regions.append(ui.queue.gpa, .{ .rect = rect, .options = options });
 }
 
 /// Responds to the most recently recorded input event.
@@ -214,8 +208,12 @@ pub fn respond(ui: *Ui, ctx: *Ctx) !void {
     var i = rects.len - 1;
     while (true) {
         if (ui.isHovered(rects[i])) {
-            try ui.input_regions.items(.callback)[i].call(ui.input, ctx, rects[i]);
-            break;
+            const options: InputOptions = ui.input_regions.items(.options)[i];
+
+            try options.callback.call(ui.input, ctx, rects[i]);
+
+            if (!options.pass_through)
+                break;
         }
         if (i == 0) break;
         i -= 1;
