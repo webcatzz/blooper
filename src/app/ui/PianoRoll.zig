@@ -139,7 +139,7 @@ fn respondBody(self: *PianoRoll, input: action.State, ctx: *Ctx, rect: math.Rect
     switch (input.last_event) {
         .button => {
             if (input.wasJustActivated(.accept))
-                switch (self.pick(ctx.edit.patterns.get(pat_id), input.cursor_pos, rect.pos())) {
+                switch (self.pick(ctx.edit.patterns.get(pat_id), input.cursor_pos, rect.offset())) {
                     .none => |target| {
                         const note_i = try ctx.edit.insertNote(pat_id, .{
                             .first_tick = target.tick,

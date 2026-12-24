@@ -242,7 +242,7 @@ fn drawSkeletonChannel(ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32) 
 
     const icon_rect: math.Rect(i32) = .{ .x = x + inset, .y = y + inset, .w = icon_size, .h = icon_size };
     ui.queue.drawSprite9Patch(.panel, icon_rect);
-    ui.queue.drawSprite(.icon_melody, icon_rect.pos());
+    ui.queue.drawSprite(.icon_melody, icon_rect.offset());
 
     ui.field(.{
         .text = chan.name.items,
@@ -281,7 +281,7 @@ fn drawBody(
             chan_i % 2 == 1,
         );
 
-    drawBodySelection(ui, self.sel, ctx, rect.pos().add(scroll));
+    drawBodySelection(ui, self.sel, ctx, rect.offset().add(scroll));
 
     ui.unclip();
 }
@@ -343,7 +343,7 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
     switch (input.last_event) {
         .button => {
             if (input.wasJustActivated(.accept))
-                switch (self.pick(ctx.edit, input.cursor_pos, rect.pos())) {
+                switch (self.pick(ctx.edit, input.cursor_pos, rect.offset())) {
                     .none => self.sel = .none,
 
                     .chan => |chan_pos| {

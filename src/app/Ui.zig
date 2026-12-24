@@ -128,7 +128,7 @@ pub fn iconButton(ui: *Ui, options: struct {
     const rect: math.Rect(i32) = .{ .x = options.x, .y = options.y, .w = icon_size, .h = icon_size };
 
     ui.queue.drawSprite9Patch(if (ui.isHovered(rect)) .panel_hover else .panel, rect);
-    ui.queue.drawSprite(options.icon, rect.pos());
+    ui.queue.drawSprite(options.icon, rect.offset());
 
     ui.flag(rect, .{ .callback = options.callback });
 }

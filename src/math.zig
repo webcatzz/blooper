@@ -201,8 +201,8 @@ pub fn Rect(T: type) type {
             return self.y + self.h;
         }
 
-        /// Returns the position of the rectangle.
-        pub fn pos(self: Rect(T)) Vec2(T) {
+        /// Returns the position of the to-left corner of the rectangle.
+        pub fn offset(self: Rect(T)) Vec2(T) {
             return .{ .x = self.x, .y = self.y };
         }
 
