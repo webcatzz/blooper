@@ -74,6 +74,13 @@ fn heightFromPitch(pitch: u7) i32 {
     return @as(i32, max_pitch - pitch) * pitch_height;
 }
 
+/// Displays the pattern with `id` in the piano roll.
+pub fn switchPattern(self: *PianoRoll, id: Edit.Pattern.Id) void {
+    if (self.pattern_id == id) return;
+    self.pattern_id = id;
+    self.selection = .none;
+}
+
 /// Draws the piano roll.
 pub fn draw(self: *const PianoRoll, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) void {
     const pat_id = self.pattern_id orelse return;

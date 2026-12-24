@@ -54,6 +54,17 @@ pub fn deinit(self: *App) void {
 
 /// Updates the app's state over time.
 pub fn iter(self: *App) !void {
+    switch (self.timeline.sel) {
+        .sect, .sect_start, .sect_end => |section_coords| {
+            self.piano_roll.switchPattern(self.ctx.edit
+                .channels()[section_coords.channel_index]
+                .sections.items[section_coords.section_index]
+                .data.pattern);
+        },
+
+        else => {},
+    }
+
     // Draws UI
 
     const rect: math.Rect(i32) = .{ .w = core.render.width(), .h = core.render.height() };
