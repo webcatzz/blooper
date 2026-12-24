@@ -281,7 +281,7 @@ fn drawBody(
             chan_i % 2 == 1,
         );
 
-    drawBodySelection(ui, self.sel, ctx, rect.offset().add(scroll));
+    drawBodySelection(ui, self.sel, ctx, main_rect.offset().sub(scroll));
 
     ui.unclip();
 }
