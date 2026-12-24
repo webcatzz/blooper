@@ -29,6 +29,10 @@ input_regions: std.MultiArrayList(InputRegion) = .empty,
 /// Recorded input state.
 input: action.State = .{},
 
+/// If `true`, the system has encountered an error and will return an error on
+/// the next call to `flush` or `respond`.
+_failed: bool = false,
+
 /// If `true`, input regions should be outlined.
 draw_flags: bool = false,
 
@@ -120,13 +124,13 @@ pub fn iconButton(ui: *Ui, options: struct {
     x: i32,
     y: i32,
     callback: InputCallback,
-}) !void {
+}) void {
     const rect: math.Rect(i32) = .{ .x = options.x, .y = options.y, .w = icon_size, .h = icon_size };
 
     ui.queue.drawSprite9Patch(if (ui.isHovered(rect)) .panel_hover else .panel, rect);
     ui.queue.drawSprite(options.icon, rect.pos());
 
-    try ui.flag(rect, .{ .callback = options.callback });
+    ui.flag(rect, .{ .callback = options.callback });
 }
 
 pub fn field(ui: *Ui, options: struct {
@@ -137,7 +141,7 @@ pub fn field(ui: *Ui, options: struct {
     y: i32,
     width: i32,
     callback: InputCallback,
-}) !void {
+}) void {
     const rect: math.Rect(i32) = .{ .x = options.x, .y = options.y, .w = options.width, .h = field_height };
 
     ui.queue.drawSprite9Patch(if (ui.isHovered(rect)) .panel_hover else .panel, rect);
@@ -150,7 +154,7 @@ pub fn field(ui: *Ui, options: struct {
     ui.queue.drawText(if (options.text.len > 0) options.text else options.placeholder, .{ .x = rect.x + field_text_x_inset, .y = rect.y });
     ui.queue.resetPalette();
 
-    try ui.flag(rect, .{ .callback = options.callback });
+    ui.flag(rect, .{ .callback = options.callback });
 }
 
 /// Draws an outline around `rect`.
@@ -159,12 +163,13 @@ pub fn outline(ui: *Ui, rect: math.Rect(i32)) void {
 }
 
 /// Clips subsequent drawing operations to the given rectangle.
-pub fn clip(ui: *Ui, rect: math.Rect(i32)) !void {
+pub fn clip(ui: *Ui, rect: math.Rect(i32)) void {
     var intersection = rect;
     if (ui.clip_stack.last()) |last_rect|
         intersection = intersection.intersect(last_rect);
 
-    try ui.clip_stack.append(ui.queue.gpa, intersection);
+    ui.clip_stack.append(ui.queue.gpa, intersection) catch
+        ui.fail();
     ui.queue.clip(intersection);
 }
 
@@ -177,10 +182,27 @@ pub fn unclip(ui: *Ui) void {
         ui.queue.unclip();
 }
 
+/// Records an error.
+fn fail(ui: *Ui) void {
+    @branchHint(.cold);
+    ui._failed = true;
+}
+
+/// Returns an error if the UI has failed.
+fn reportIfFailed(ui: *Ui) !void {
+    if (ui._failed) {
+        @branchHint(.cold);
+        ui._failed = false;
+        return error.OutOfMemory; // OOM is the only cause of `ui._failed = true`
+    }
+}
+
 /// Renders the UI and resets rendering state for the next frame.
 ///
 /// Input regions can be reset by calling `clear`.
 pub fn flush(ui: *Ui) !void {
+    try ui.reportIfFailed();
+
     ui.clip_stack.clearRetainingCapacity();
 
     if (opts.dev and ui.draw_flags)
@@ -201,14 +223,17 @@ pub fn isHovered(ui: Ui, rect: math.Rect(i32)) bool {
 /// remain valid until the next call to `clear`; in particular, the callback
 /// context should not be moved or modified in any way that would invalidate the
 /// `callback.ctx` pointer.
-pub fn flag(ui: *Ui, rect: math.Rect(i32), options: InputOptions) !void {
-    try ui.input_regions.append(ui.queue.gpa, .{ .rect = rect, .options = options });
+pub fn flag(ui: *Ui, rect: math.Rect(i32), options: InputOptions) void {
+    ui.input_regions.append(ui.queue.gpa, .{ .rect = rect, .options = options }) catch
+        ui.fail();
 }
 
 /// Responds to the most recently recorded input event.
 ///
 /// You may want to call this after calling `ui.input.record`.
 pub fn respond(ui: *Ui, ctx: *Ctx) !void {
+    try ui.reportIfFailed();
+
     const rects: []math.Rect(i32) = ui.input_regions.items(.rect);
     var i = rects.len - 1;
     while (true) {

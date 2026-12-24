@@ -72,9 +72,9 @@ fn heightFromChannelCount(channel_count: u16) i32 {
 }
 
 /// Draws the timeline.
-pub fn draw(self: *const Timeline, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) !void {
-    try drawSkeleton(ui, ctx, .{ .x = rect.x, .y = rect.y, .w = self.skeleton_width, .h = rect.h }, @trunc(self.scroll.y));
-    try self.drawBody(ui, ctx, .{ .x = rect.x + self.skeleton_width, .y = rect.y, .w = rect.w - self.skeleton_width, .h = rect.h });
+pub fn draw(self: *const Timeline, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) void {
+    drawSkeleton(ui, ctx, .{ .x = rect.x, .y = rect.y, .w = self.skeleton_width, .h = rect.h }, @trunc(self.scroll.y));
+    self.drawBody(ui, ctx, .{ .x = rect.x + self.skeleton_width, .y = rect.y, .w = rect.w - self.skeleton_width, .h = rect.h });
 
     // try ui.addScrollbars(
     //     self.scroll.trunc(i32),
@@ -187,16 +187,16 @@ pub fn draw(self: *const Timeline, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) !voi
 }
 
 /// Draws the list of channels.
-fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) !void {
-    try drawSkeletonTopBar(ui, rect.x, rect.y, rect.w);
+fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) void {
+    drawSkeletonTopBar(ui, rect.x, rect.y, rect.w);
 
     const full_rect: math.Rect(i32) = .{ .x = rect.x, .y = rect.y + top_bar_height, .w = rect.w, .h = rect.h - top_bar_height };
     const main_rect = full_rect.shrink(.all(1));
-    try ui.clip(full_rect);
+    ui.clip(full_rect);
 
     const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, y_scroll, @truncate(ctx.edit.channels().len));
     for (ctx.edit.channels()[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
-        try drawSkeletonChannel(
+        drawSkeletonChannel(
             ui,
             chan,
             main_rect.x,
@@ -207,13 +207,13 @@ fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) !void {
     ui.unclip();
 }
 
-fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) !void {
+fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) void {
     const search_x_inset = 2;
     const search_y_inset = 1;
 
     ui.queue.drawSpriteStretch(.panel_square, .{ .x = x, .y = y, .w = width, .h = top_bar_height });
 
-    try ui.iconButton(.{
+    ui.iconButton(.{
         .icon = .icon_add,
         .x = x + search_x_inset,
         .y = y + search_y_inset,
@@ -225,7 +225,7 @@ fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) !void {
         }.callback),
     });
 
-    try ui.field(.{
+    ui.field(.{
         .text = "",
         .placeholder = "Search",
         .x = x + search_x_inset + Ui.icon_size + 1,
@@ -235,7 +235,7 @@ fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) !void {
     });
 }
 
-fn drawSkeletonChannel(ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32) !void {
+fn drawSkeletonChannel(ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32) void {
     const inset = 1;
     const icon_size = 8;
     const gap = 1;
@@ -244,7 +244,7 @@ fn drawSkeletonChannel(ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32) 
     ui.queue.drawSprite9Patch(.panel, icon_rect);
     ui.queue.drawSprite(.icon_melody, icon_rect.pos());
 
-    try ui.field(.{
+    ui.field(.{
         .text = chan.name.items,
         .placeholder = "Name",
         .x = x + inset + icon_size + gap,
@@ -260,19 +260,19 @@ fn drawBody(
     ui: *Ui,
     ctx: Ctx,
     rect: math.Rect(i32),
-) !void {
+) void {
     const scroll = self.scroll.trunc(i32);
 
-    try drawBodyTopBar(ui, rect.x, rect.y, rect.w, scroll.x);
+    drawBodyTopBar(ui, rect.x, rect.y, rect.w, scroll.x);
 
     const full_rect: math.Rect(i32) = .{ .x = rect.x, .y = rect.y + top_bar_height, .w = rect.w, .h = rect.h - top_bar_height };
     const main_rect = full_rect.shrink(.all(1));
-    try ui.clip(full_rect);
-    try ui.flag(full_rect, .{ .callback = .with(@constCast(self), respondBody) });
+    ui.clip(full_rect);
+    ui.flag(full_rect, .{ .callback = .with(@constCast(self), respondBody) });
 
     const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.channels().len));
     for (ctx.edit.channels()[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
-        try self.drawBodyChannel(
+        self.drawBodyChannel(
             ui,
             chan,
             main_rect.x,
@@ -286,7 +286,7 @@ fn drawBody(
     ui.unclip();
 }
 
-fn drawBodyTopBar(ui: *Ui, x: i32, y: i32, width: i32, x_scroll: i32) !void {
+fn drawBodyTopBar(ui: *Ui, x: i32, y: i32, width: i32, x_scroll: i32) void {
     const rect: math.Rect(i32) = .{ .x = x, .y = y, .w = width, .h = top_bar_height };
 
     ui.queue.drawSpriteStretch(.panel_square, rect);
@@ -298,7 +298,7 @@ fn drawBodyTopBar(ui: *Ui, x: i32, y: i32, width: i32, x_scroll: i32) !void {
     // ui.unclip();
 }
 
-fn drawBodyChannel(self: *const Timeline, ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32, is_odd: bool) !void {
+fn drawBodyChannel(self: *const Timeline, ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32, is_odd: bool) void {
     const min_tick = ticksFromWidth(@trunc(self.scroll.x));
     const max_tick = ticksFromWidth(width);
 
@@ -307,11 +307,11 @@ fn drawBodyChannel(self: *const Timeline, ui: *Ui, chan: Edit.Channel, x: i32, y
 
     for (chan.sections.items[chan.partition(min_tick)..]) |sect| {
         if (sect.first_tick > max_tick) break;
-        try drawBodySection(ui, widthFromTicks(sect.first_tick) + x - @as(i32, @trunc(self.scroll.x)), y, widthFromTicks(sect.duration()));
+        drawBodySection(ui, widthFromTicks(sect.first_tick) + x - @as(i32, @trunc(self.scroll.x)), y, widthFromTicks(sect.duration()));
     }
 }
 
-fn drawBodySection(ui: *Ui, x: i32, y: i32, width: i32) !void {
+fn drawBodySection(ui: *Ui, x: i32, y: i32, width: i32) void {
     ui.queue.drawSprite9Patch(.section, .{ .x = x, .y = y, .w = width, .h = chan_height });
 }
 

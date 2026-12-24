@@ -75,15 +75,15 @@ fn heightFromPitch(pitch: u7) i32 {
 }
 
 /// Draws the piano roll.
-pub fn draw(self: *const PianoRoll, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) !void {
+pub fn draw(self: *const PianoRoll, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) void {
     const pat_id = self.pattern_id orelse return;
     const scroll = self.scroll.trunc(i32);
 
-    try drawPianoKeyboard(ui, rect.x, rect.y, rect.h, scroll.y);
+    drawPianoKeyboard(ui, rect.x, rect.y, rect.h, scroll.y);
 
     const main_rect = rect.shrinkSide(.left, piano_keyboard_width);
-    try ui.clip(main_rect);
-    try ui.flag(main_rect, .{ .callback = .with(@constCast(self), respondBody) });
+    ui.clip(main_rect);
+    ui.flag(main_rect, .{ .callback = .with(@constCast(self), respondBody) });
 
     for (ctx.edit.patterns.constPtr(pat_id).notes.items) |note|
         drawNote(ui, .{
@@ -98,8 +98,8 @@ pub fn draw(self: *const PianoRoll, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) !vo
     ui.unclip();
 }
 
-fn drawPianoKeyboard(ui: *Ui, x: i32, y: i32, height: i32, y_scroll: i32) !void {
-    try ui.clip(.{ .x = x, .y = y, .w = piano_keyboard_width, .h = height });
+fn drawPianoKeyboard(ui: *Ui, x: i32, y: i32, height: i32, y_scroll: i32) void {
+    ui.clip(.{ .x = x, .y = y, .w = piano_keyboard_width, .h = height });
 
     var i: i32 = 0;
     const max_i = @divCeil(height, pitch_height);

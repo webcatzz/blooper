@@ -61,8 +61,8 @@ pub fn iter(self: *App) !void {
     self.ui.clear();
 
     const piano_roll_rect, const timeline_rect = rect.split(.y, @divTrunc(rect.h * 2, 3));
-    try self.piano_roll.draw(&self.ui, self.ctx, piano_roll_rect);
-    try self.timeline.draw(&self.ui, self.ctx, timeline_rect);
+    self.piano_roll.draw(&self.ui, self.ctx, piano_roll_rect);
+    self.timeline.draw(&self.ui, self.ctx, timeline_rect);
 
     try self.ui.flush();
 
