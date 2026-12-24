@@ -153,6 +153,11 @@ pub fn field(ui: *Ui, options: struct {
     try ui.flag(rect, .{ .callback = options.callback });
 }
 
+/// Draws an outline around `rect`.
+pub fn outline(ui: *Ui, rect: math.Rect(i32)) void {
+    ui.queue.drawSprite9Patch(.outline, rect.grow(.all(1)));
+}
+
 /// Clips subsequent drawing operations to the given rectangle.
 pub fn clip(ui: *Ui, rect: math.Rect(i32)) !void {
     var intersection = rect;

@@ -522,8 +522,10 @@ pub const Sprite = enum {
     icon_search,
     icon_add,
 
-    sect,
+    section,
     timeline_ticks,
+    piano_key_black,
+    piano_key_white,
 
     font_exclamation,
     font_quote,

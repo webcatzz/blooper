@@ -78,12 +78,12 @@ pub fn Vec2(T: type) type {
         // Casting
 
         /// Coerces the components of the vector to the given type.
-        pub fn coerce(self: Vec2(T), comptime U: type) Vec2(U) {
+        pub fn coerce(self: Vec2(T), U: type) Vec2(U) {
             return .{ .x = self.x, .y = self.y };
         }
 
         /// Invokes `@trunc` on the components of the vector.
-        pub fn trunc(self: Vec2(T), comptime U: type) Vec2(U) {
+        pub fn trunc(self: Vec2(T), U: type) Vec2(U) {
             return .{ .x = @trunc(self.x), .y = @trunc(self.y) };
         }
 
@@ -229,7 +229,29 @@ pub fn Rect(T: type) type {
             };
         }
 
-        /// Expands the rects' sides by the given offsets.
+        // Sizing
+
+        /// Returns the rectangle with `side` expanded by `amount`.
+        pub fn growSide(self: Rect(T), comptime side: Side, amount: T) Rect(T) {
+            return switch (side) {
+                .left => .{ .x = self.x - amount, .y = self.y, .w = self.w + amount, .h = self.h },
+                .right => .{ .x = self.x, .y = self.y, .w = self.w + amount, .h = self.h },
+                .top => .{ .x = self.x, .y = self.y - amount, .w = self.w, .h = self.h + amount },
+                .bottom => .{ .x = self.x, .y = self.y, .w = self.w, .h = self.h + amount },
+            };
+        }
+
+        /// Returns the rectangle with `side` shrunk by `amount`.
+        pub fn shrinkSide(self: Rect(T), comptime side: Side, amount: T) Rect(T) {
+            return switch (side) {
+                .left => .{ .x = self.x + amount, .y = self.y, .w = self.w - amount, .h = self.h },
+                .right => .{ .x = self.x, .y = self.y, .w = self.w - amount, .h = self.h },
+                .top => .{ .x = self.x, .y = self.y + amount, .w = self.w, .h = self.h - amount },
+                .bottom => .{ .x = self.x, .y = self.y, .w = self.w, .h = self.h - amount },
+            };
+        }
+
+        /// Returns the rectangle with its sides expanded by the given offsets.
         pub fn grow(self: Rect(T), amount: Sides(T)) Rect(T) {
             return .{
                 .x = self.x - amount.left,
@@ -239,13 +261,27 @@ pub fn Rect(T: type) type {
             };
         }
 
-        /// Shrinks the rects' sides by the given offsets.
+        /// Returns the rectangle with its sides shrunk by the given offsets.
         pub fn shrink(self: Rect(T), amount: Sides(T)) Rect(T) {
             return .{
                 .x = self.x + amount.left,
                 .y = self.y + amount.top,
                 .w = self.w - amount.left - amount.right,
                 .h = self.h - amount.top - amount.bottom,
+            };
+        }
+
+        /// Splits the rectangle into two at `point` along `axis`.
+        pub fn split(self: Rect(T), comptime axis: Axis, point: T) struct { Rect(T), Rect(T) } {
+            return switch (axis) {
+                .x => .{
+                    .{ .x = self.x, .y = self.y, .w = point, .h = self.h },
+                    .{ .x = self.x + point, .y = self.y, .w = self.w - point, .h = self.h },
+                },
+                .y => .{
+                    .{ .x = self.x, .y = self.y, .w = self.w, .h = point },
+                    .{ .x = self.x, .y = self.y + point, .w = self.w, .h = self.h - point },
+                },
             };
         }
     };
@@ -291,7 +327,7 @@ pub fn Box(T: type) type {
 }
 
 /// Stores an offset for each cardinal side.
-pub fn Sides(comptime T: type) type {
+pub fn Sides(T: type) type {
     return struct {
         left: T = 0,
         right: T = 0,
@@ -306,7 +342,7 @@ pub fn Sides(comptime T: type) type {
 }
 
 /// An RGBA color.
-pub fn Color(comptime T: type) type {
+pub fn Color(T: type) type {
     const max_v: f32 =
         if (@typeInfo(T) == .float)
             1
@@ -351,7 +387,7 @@ pub const Side = enum {
     bottom,
 
     /// Returns a unit vector oriented toward the given side.
-    pub fn vector(self: Side, comptime T: type) Vec2(T) {
+    pub fn vector(self: Side, T: type) Vec2(T) {
         return switch (self) {
             .left => .left,
             .right => .right,

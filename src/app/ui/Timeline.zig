@@ -30,7 +30,7 @@ const top_bar_height = 10;
 /// A position in a channel.
 const ChannelPos = struct { chan_i: u16, tick: u64 };
 /// Coordinates of a section.
-const SectionCoords = struct { chan_i: u16, sect_i: u16 };
+const SectionCoords = struct { channel_index: u16, section_index: u16 };
 
 /// A target of a cursor.
 const Target = union(enum) {
@@ -49,13 +49,30 @@ const Selection = union(enum) {
     sect_end: SectionCoords,
 };
 
+/// Converts the given width to a duration in ticks.
+///
+/// Negative widths are converted to their absolute value.
+fn ticksFromWidth(w: i32) u64 {
+    return @trunc(@as(f32, @floatFromInt(@abs(w))) / tick_width);
+}
+
+/// Converts the given duration to a width.
+fn widthFromTicks(ticks: u64) i32 {
+    return @trunc(@as(f32, @floatFromInt(ticks)) * tick_width);
+}
+
+/// Converts `height` to a number of channels.
+fn channelCountFromHeight(height: i32) u16 {
+    return @intCast(@divTrunc(height, chan_height));
+}
+
+/// Converts the `channel_count` to a height.
+fn heightFromChannelCount(channel_count: u16) i32 {
+    return @as(i32, channel_count) * chan_height;
+}
+
 /// Draws the timeline.
-pub fn draw(
-    self: *const Timeline,
-    ui: *Ui,
-    ctx: Ctx,
-    rect: math.Rect(i32),
-) !void {
+pub fn draw(self: *const Timeline, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) !void {
     try drawSkeleton(ui, ctx, .{ .x = rect.x, .y = rect.y, .w = self.skeleton_width, .h = rect.h }, @trunc(self.scroll.y));
     try self.drawBody(ui, ctx, .{ .x = rect.x + self.skeleton_width, .y = rect.y, .w = rect.w - self.skeleton_width, .h = rect.h });
 
@@ -177,8 +194,8 @@ fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) !void {
     const main_rect = full_rect.shrink(.all(1));
     try ui.clip(full_rect);
 
-    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, y_scroll, @truncate(ctx.edit.chans.items.len));
-    for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
+    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, y_scroll, @truncate(ctx.edit.channels().len));
+    for (ctx.edit.channels()[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
         try drawSkeletonChannel(
             ui,
             chan,
@@ -203,7 +220,7 @@ fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) !void {
         .callback = .wrap(struct {
             fn callback(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)) !void {
                 if (input.wasJustActivated(.accept))
-                    try ctx.edit.insertChannel(@intCast(ctx.edit.chans.items.len));
+                    try ctx.edit.insertChannel(@intCast(ctx.edit.channels().len));
             }
         }.callback),
     });
@@ -244,15 +261,17 @@ fn drawBody(
     ctx: Ctx,
     rect: math.Rect(i32),
 ) !void {
-    try drawBodyTopBar(ui, rect.x, rect.y, rect.w, @trunc(self.scroll.x));
+    const scroll = self.scroll.trunc(i32);
+
+    try drawBodyTopBar(ui, rect.x, rect.y, rect.w, scroll.x);
 
     const full_rect: math.Rect(i32) = .{ .x = rect.x, .y = rect.y + top_bar_height, .w = rect.w, .h = rect.h - top_bar_height };
     const main_rect = full_rect.shrink(.all(1));
     try ui.clip(full_rect);
     try ui.flag(full_rect, .{ .callback = .with(@constCast(self), respondBody) });
 
-    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.chans.items.len));
-    for (ctx.edit.chans.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
+    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.channels().len));
+    for (ctx.edit.channels()[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
         try self.drawBodyChannel(
             ui,
             chan,
@@ -262,19 +281,7 @@ fn drawBody(
             chan_i % 2 == 1,
         );
 
-    switch (self.sel) {
-        .none => {},
-
-        .sect, .sect_start, .sect_end => |coords| {
-            const sect = ctx.edit.chans.items[coords.chan_i].sects.items[coords.sect_i];
-            ui.queue.drawSprite9Patch(.outline, .{
-                .x = self.xFromTick(sect.first_tick, main_rect.x) - 1,
-                .y = self.yFromChannel(coords.chan_i, main_rect.y) - 1,
-                .w = widthFromTicks(sect.last_tick - sect.first_tick) + 2,
-                .h = chan_height + 2,
-            });
-        },
-    }
+    drawBodySelection(ui, self.sel, ctx, rect.pos().add(scroll));
 
     ui.unclip();
 }
@@ -298,14 +305,30 @@ fn drawBodyChannel(self: *const Timeline, ui: *Ui, chan: Edit.Channel, x: i32, y
     if (is_odd)
         ui.queue.drawSpriteRepeat(.dither_2, .{ .x = x, .y = y, .w = width, .h = chan_height });
 
-    for (chan.sects.items[chan.partition(min_tick)..]) |sect| {
+    for (chan.sections.items[chan.partition(min_tick)..]) |sect| {
         if (sect.first_tick > max_tick) break;
-        try drawBodySection(ui, self.xFromTick(sect.first_tick, x), y, widthFromTicks(sect.duration()));
+        try drawBodySection(ui, widthFromTicks(sect.first_tick) + x - @as(i32, @trunc(self.scroll.x)), y, widthFromTicks(sect.duration()));
     }
 }
 
 fn drawBodySection(ui: *Ui, x: i32, y: i32, width: i32) !void {
-    ui.queue.drawSprite9Patch(.sect, .{ .x = x, .y = y, .w = width, .h = chan_height });
+    ui.queue.drawSprite9Patch(.section, .{ .x = x, .y = y, .w = width, .h = chan_height });
+}
+
+fn drawBodySelection(ui: *Ui, selection: Selection, ctx: Ctx, offset: math.Vec2(i32)) void {
+    switch (selection) {
+        .none => {},
+
+        .sect, .sect_start, .sect_end => |coords| {
+            const section = ctx.edit.channels()[coords.channel_index].sections.items[coords.section_index];
+            ui.outline(.{
+                .x = widthFromTicks(section.first_tick) + offset.x,
+                .y = heightFromChannelCount(coords.channel_index) + offset.y,
+                .w = widthFromTicks(section.duration()),
+                .h = chan_height,
+            });
+        },
+    }
 }
 
 /// Returns the minimum and maximum indices of visible channels.
@@ -327,8 +350,11 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                         const sect_i = try ctx.edit.insertSection(chan_pos.chan_i, .{
                             .first_tick = chan_pos.tick,
                             .last_tick = chan_pos.tick + 64,
+                            .data = switch (ctx.edit.channels()[chan_pos.chan_i].type) {
+                                .melody => .{ .pattern = try ctx.edit.addPattern() },
+                            },
                         });
-                        self.sel = .{ .sect_end = .{ .chan_i = chan_pos.chan_i, .sect_i = sect_i } };
+                        self.sel = .{ .sect_end = .{ .channel_index = chan_pos.chan_i, .section_index = sect_i } };
                     },
 
                     .sect => |sect_coords| self.sel = .{ .sect = sect_coords },
@@ -338,7 +364,7 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
             else if (input.wasJustActivated(.remove))
                 switch (self.sel) {
                     .sect, .sect_start, .sect_end => |sect_coords| {
-                        ctx.edit.removeSection(sect_coords.chan_i, sect_coords.sect_i);
+                        ctx.edit.removeSection(sect_coords.channel_index, sect_coords.section_index);
                         self.sel = .none;
                     },
 
@@ -350,7 +376,7 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
             if (input.isActive(.accept))
                 switch (self.sel) {
                     .sect => |sect_coords| {
-                        const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
+                        const sect = &ctx.edit.channels()[sect_coords.channel_index].sections.items[sect_coords.section_index];
                         if (input.cursor_motion.x < 0) {
                             const tick_offset = @min(sect.first_tick, ticksFromWidth(input.cursor_motion.x));
                             sect.first_tick -= tick_offset;
@@ -363,13 +389,13 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                     },
 
                     .sect_start => |sect_coords| {
-                        const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
-                        sect.first_tick = @min(sect.last_tick, self.tickFromX(input.cursor_pos.x, rect.x));
+                        const sect = &ctx.edit.channels()[sect_coords.channel_index].sections.items[sect_coords.section_index];
+                        sect.first_tick = @min(sect.last_tick, ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x))));
                     },
 
                     .sect_end => |sect_coords| {
-                        const sect = &ctx.edit.chans.items[sect_coords.chan_i].sects.items[sect_coords.sect_i];
-                        sect.last_tick = @max(sect.first_tick, self.tickFromX(input.cursor_pos.x, rect.x));
+                        const sect = &ctx.edit.channels()[sect_coords.channel_index].sections.items[sect_coords.section_index];
+                        sect.last_tick = @max(sect.first_tick, ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x))));
                     },
 
                     else => {},
@@ -408,8 +434,8 @@ fn respondPlayButton(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)
 /// Returns the full width of a timeline displaying the given track.
 fn fullW(track: Edit) i32 {
     var last_tick: u64 = 0;
-    for (track.chans.items) |chan| {
-        for (chan.sects.items) |sect|
+    for (track._channels.items) |chan| {
+        for (chan.sections.items) |sect|
             last_tick = @max(last_tick, sect.last_tick);
     }
 
@@ -418,59 +444,27 @@ fn fullW(track: Edit) i32 {
 
 /// Returns the full height of a timeline displaying the given track.
 fn fullH(track: Edit) i32 {
-    return @as(i32, @intCast(track.chans.items.len)) * chan_height;
+    return @as(i32, @intCast(track._channels.items.len)) * chan_height;
 }
 
 /// Returns the cursor target at the given position.
 fn pick(self: Timeline, track: Edit, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
-    const tick = self.tickFromX(pos.x, off.x);
-    const chan_i = self.channelFromY(pos.y, off.y);
+    const tick = ticksFromWidth(pos.x - off.x + @as(i32, @trunc(self.scroll.x)));
+    const chan_i = channelCountFromHeight(pos.y - off.y + @as(i32, @trunc(self.scroll.y)));
 
-    if (chan_i >= track.chans.items.len)
+    if (chan_i >= track._channels.items.len)
         return .none;
 
-    const chan = track.chans.items[chan_i];
+    const chan = track._channels.items[chan_i];
 
-    for (chan.sects.items, 0..) |sect, sect_i|
+    for (chan.sections.items, 0..) |sect, sect_i|
         if (sect.first_tick <= tick and sect.last_tick >= tick)
             return if (tick - sect.first_tick < sect_edge_width / tick_width)
-                .{ .sect_start = .{ .chan_i = chan_i, .sect_i = @intCast(sect_i) } }
+                .{ .sect_start = .{ .channel_index = chan_i, .section_index = @intCast(sect_i) } }
             else if (sect.last_tick - tick < sect_edge_width / tick_width)
-                .{ .sect_end = .{ .chan_i = chan_i, .sect_i = @intCast(sect_i) } }
+                .{ .sect_end = .{ .channel_index = chan_i, .section_index = @intCast(sect_i) } }
             else
-                .{ .sect = .{ .chan_i = chan_i, .sect_i = @intCast(sect_i) } };
+                .{ .sect = .{ .channel_index = chan_i, .section_index = @intCast(sect_i) } };
 
     return .{ .chan = .{ .chan_i = chan_i, .tick = tick } };
-}
-
-/// Converts the given width to a duration in ticks.
-///
-/// Negative widths are converted to their absolute value.
-fn ticksFromWidth(w: i32) u64 {
-    return @trunc(@as(f32, @floatFromInt(@abs(w))) / tick_width);
-}
-
-/// Converts the given duration to a width.
-fn widthFromTicks(ticks: u64) i32 {
-    return @trunc(@as(f32, @floatFromInt(ticks)) * tick_width);
-}
-
-/// Returns the tick at the given x-coordinate.
-fn tickFromX(self: Timeline, x: i32, x_offset: i32) u64 {
-    return ticksFromWidth(x - x_offset + @as(i32, @trunc(self.scroll.x)));
-}
-
-/// Returns the x-coordinate of the given tick.
-fn xFromTick(self: Timeline, tick: u64, x_offset: i32) i32 {
-    return x_offset - @as(i32, @trunc(self.scroll.x)) + widthFromTicks(tick);
-}
-
-/// Returns the pitch at the given y-coordinate.
-fn channelFromY(self: Timeline, y: i32, y_offset: i32) u16 {
-    return @truncate(@max(y - y_offset + @as(i32, @trunc(self.scroll.y)), 0) / chan_height);
-}
-
-/// Returns the y-coordinate of the given pitch.
-fn yFromChannel(self: Timeline, chan_i: u16, y_offset: i32) i32 {
-    return y_offset - @as(i32, @trunc(self.scroll.y)) + @as(i32, chan_i) * chan_height;
 }

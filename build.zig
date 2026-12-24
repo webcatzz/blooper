@@ -33,6 +33,12 @@ pub fn build(b: *std.Build) !void {
         .root_source_file = b.path("src/math.zig"),
     });
 
+    // Slot map module
+
+    const slot_map_mod = b.createModule(.{
+        .root_source_file = b.path("src/slot_map.zig"),
+    });
+
     // Synth module
 
     const synth_mod = b.addModule("synth", .{
@@ -129,6 +135,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "core", .module = core_mod },
             .{ .name = "math", .module = math_mod },
             .{ .name = "opts", .module = opts_mod },
+            .{ .name = "slot_map", .module = slot_map_mod },
             .{ .name = "synth", .module = synth_mod },
         },
 

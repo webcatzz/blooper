@@ -1,19 +1,20 @@
 //! Allows editing a pattern in a track.
 
+const action = @import("../action.zig");
+const core = @import("core");
 const Ctx = @import("../Ctx.zig");
+const Edit = @import("../Edit.zig");
 const math = @import("math");
+const slot_map = @import("slot_map");
 const std = @import("std");
 const synth = @import("synth");
 const Ui = @import("../Ui.zig");
 
 const PianoRoll = @This();
 
-/// The current scroll amount.
-scroll: math.Vec2(f32) = .{ .x = 0, .y = synth.pitch.c4 * pitch_height },
-/// The current user selection.
-sel: Selection = .none,
-/// The index of the current pattern.
-pat_i: ?u16 = null,
+scroll: math.Vec2(f32) = .{ .y = (synth.pitch.c4 - min_pitch) * pitch_height },
+selection: Selection = .none,
+pattern_id: ?Edit.Pattern.Id = null,
 
 /// The width used to represent a tick, in pixels.
 const tick_width = 1;
@@ -22,14 +23,15 @@ const pitch_height = 6;
 /// The minimum pitch permitted by the piano roll.
 const min_pitch = 0;
 /// The maximum pitch permitted by the piano roll.
-const max_pitch = std.math.maxInt(u7);
-/// The maximum distance from the horizontal edges of a note that, when
-/// receiving input, will begin resizing the note rather than moving it.
-const note_edge_width = 2;
+const max_pitch = 127;
 /// The full height of the piano roll.
-const full_h = max_pitch * pitch_height;
+const full_height = (max_pitch - min_pitch) * pitch_height;
+/// The width of a note's resize handles, in pixels.
+const note_edge_width = 2;
+/// The width of the piano keyboard.
+const piano_keyboard_width = core.render.Sprite.piano_key_white.info().rect.w;
 
-/// "Floating" coordinates in the pattern.
+/// Coordinates in the pattern.
 const Coords = struct { tick: u16, pitch: u7 };
 
 /// A target of a cursor.
@@ -48,122 +50,145 @@ const Selection = union(enum) {
     note_end: u16,
 };
 
+/// Converts `width` to a duration in ticks.
+///
+/// Assumes `width` is positive.
+fn ticksFromWidth(width: i32) u16 {
+    return @trunc(@as(f32, @floatFromInt(@abs(width))) / tick_width);
+}
+
+/// Converts the duration `ticks` to a width.
+fn widthFromTicks(ticks: u16) i32 {
+    return @trunc(@as(f32, ticks) * tick_width);
+}
+
+/// Converts `height` to a difference in pitch.
+///
+/// Assumes `height` is positive.
+fn pitchFromHeight(height: i32) u7 {
+    return @intCast(max_pitch -| @max(@divTrunc(height, pitch_height), min_pitch));
+}
+
+/// Converts `pitch` to a height.
+fn heightFromPitch(pitch: u7) i32 {
+    return @as(i32, max_pitch - pitch) * pitch_height;
+}
+
 /// Draws the piano roll.
-pub fn draw(self: *const PianoRoll, ctx: Ctx, ui: *Ui) !void {
-    const pat_i = self.pat_i orelse {
-        try ui.inset();
-        return;
-    };
+pub fn draw(self: *const PianoRoll, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) !void {
+    const pat_id = self.pattern_id orelse return;
+    const scroll = self.scroll.trunc(i32);
 
-    try ui.addScrollbars(
-        self.scroll.trunc(i32),
-        .{ .x = fullW(ctx.edit.track.patterns[pat_i]), .y = full_h },
-        .wrapCtx(@constCast(self), respondVScrollbar),
-        .wrapCtx(@constCast(self), respondHScrollbar),
-    );
-    try ui.inset();
-    try ui.clip(ui.rect);
-    try ui.flag(ui.rect, .wrapCtx(@constCast(self), respond));
+    try drawPianoKeyboard(ui, rect.x, rect.y, rect.h, scroll.y);
 
-    if (ui.rect.contains(ctx.input.cur_pos)) {
-        const pitch = self.pitchFromY(ctx.input.cur_pos.y, ui.rect.y);
-        const pitch_y = self.yFromPitch(pitch, ui.rect.y);
+    const main_rect = rect.shrinkSide(.left, piano_keyboard_width);
+    try ui.clip(main_rect);
+    try ui.flag(main_rect, .{ .callback = .with(@constCast(self), respondBody) });
 
-        try ui.queue.drawSpriteStretch(.pitch_highlight, .{
-            .x = ui.rect.x,
-            .y = pitch_y,
-            .w = ui.rect.w,
+    for (ctx.edit.patterns.constPtr(pat_id).notes.items) |note|
+        drawNote(ui, .{
+            .x = widthFromTicks(note.first_tick) + main_rect.x - scroll.x,
+            .y = heightFromPitch(note.pitch) + main_rect.y - scroll.y,
+            .w = widthFromTicks(note.duration()),
             .h = pitch_height,
         });
 
-        var name_buf: [4]u8 = undefined;
-        try ui.queue.drawText(
-            synth.pitch.name(pitch, &name_buf),
-            .{ .x = ui.rect.x, .y = pitch_y },
-        );
-    }
+    drawSelection(ui, self.selection, ctx, pat_id, main_rect, scroll);
 
-    for (ctx.edit.track.patterns[pat_i].notes) |note|
-        try ui.queue.drawSprite9Patch(.note_red, .{
-            .x = self.xFromTick(note.first_tick, ui.rect.x),
-            .y = self.yFromPitch(note.pitch, ui.rect.y),
-            .w = widthFromTicks(note.last_tick - note.first_tick),
-            .h = pitch_height,
-        });
+    ui.unclip();
+}
 
-    switch (self.sel) {
+fn drawPianoKeyboard(ui: *Ui, x: i32, y: i32, height: i32, y_scroll: i32) !void {
+    try ui.clip(.{ .x = x, .y = y, .w = piano_keyboard_width, .h = height });
+
+    var i: i32 = 0;
+    const max_i = @divCeil(height, pitch_height);
+    while (i < max_i) : (i += 1)
+        ui.queue.drawSprite(switch (@mod(i, 12)) {
+            1, 3, 6, 8, 10 => .piano_key_black,
+            else => .piano_key_white,
+        }, .{ .x = x, .y = y + i * pitch_height });
+    _ = y_scroll;
+
+    ui.unclip();
+}
+
+fn drawNote(ui: *Ui, rect: math.Rect(i32)) void {
+    ui.queue.drawSprite9Patch(.section, rect);
+}
+
+fn drawSelection(ui: *Ui, selection: Selection, ctx: Ctx, pattern_id: Edit.Pattern.Id, rect: math.Rect(i32), scroll: math.Vec2(i32)) void {
+    switch (selection) {
         .none => {},
 
-        .note, .note_start, .note_end => |note_i| {
-            const note = ctx.edit.track.patterns[pat_i].notes[note_i];
-            try ui.queue.drawSprite9Patch(.outline, .{
-                .x = self.xFromTick(note.first_tick, ui.rect.x) - 2,
-                .y = self.yFromPitch(note.pitch, ui.rect.y) - 2,
-                .w = widthFromTicks(note.last_tick - note.first_tick) + 4,
-                .h = pitch_height + 4,
+        .note, .note_start, .note_end => |note_index| {
+            const note = ctx.edit.patterns.constPtr(pattern_id).notes.items[note_index];
+            ui.outline(.{
+                .x = widthFromTicks(note.first_tick) + rect.x - scroll.x,
+                .y = heightFromPitch(note.pitch) + rect.y - scroll.y,
+                .w = widthFromTicks(note.duration()),
+                .h = pitch_height,
             });
         },
     }
-
-    try ui.unclip();
 }
 
-fn respond(self: *PianoRoll, ctx: *Ctx, rect: math.Rect(i32)) !void {
-    const pat_i = self.pat_i orelse return;
+fn respondBody(self: *PianoRoll, input: action.State, ctx: *Ctx, rect: math.Rect(i32)) !void {
+    const pat_id = self.pattern_id orelse return;
 
-    switch (ctx.input.last_event) {
+    switch (input.last_event) {
         .button => {
-            if (ctx.input.wasJustActivated(.accept))
-                switch (self.pick(ctx.edit.track.patterns[pat_i], ctx.input.cur_pos, rect.pos())) {
+            if (input.wasJustActivated(.accept))
+                switch (self.pick(ctx.edit.patterns.get(pat_id), input.cursor_pos, rect.pos())) {
                     .none => |target| {
-                        const note_i = try ctx.edit.insertNote(pat_i, .{
+                        const note_i = try ctx.edit.insertNote(pat_id, .{
                             .first_tick = target.tick,
                             .last_tick = target.tick + 64,
                             .pitch = target.pitch,
                         });
-                        self.sel = .{ .note_end = note_i };
+                        self.selection = .{ .note_end = note_i };
                     },
 
-                    .note => |target| self.sel = .{ .note = target },
-                    .note_start => |target| self.sel = .{ .note_start = target },
-                    .note_end => |target| self.sel = .{ .note_end = target },
+                    .note => |target| self.selection = .{ .note = target },
+                    .note_start => |target| self.selection = .{ .note_start = target },
+                    .note_end => |target| self.selection = .{ .note_end = target },
                 }
-            else if (ctx.input.wasJustActivated(.remove))
-                switch (self.sel) {
+            else if (input.wasJustActivated(.remove))
+                switch (self.selection) {
                     .none => {},
 
                     .note, .note_start, .note_end => |note_i| {
-                        ctx.edit.removeNote(pat_i, note_i);
-                        self.sel = .none;
+                        ctx.edit.removeNote(pat_id, note_i);
+                        self.selection = .none;
                     },
                 };
         },
 
         .cursor => {
-            if (ctx.input.isActive(.accept))
-                switch (self.sel) {
+            if (input.isActive(.accept))
+                switch (self.selection) {
                     .note => |note_i| {
-                        const note = &ctx.edit.track.patterns[pat_i].notes[note_i];
-                        note.pitch = self.pitchFromY(ctx.input.cur_pos.y, rect.y);
-                        if (ctx.input.cur_motion.x < 0) {
-                            const tick_offset = @min(note.first_tick, ticksFromWidth(ctx.input.cur_motion.x));
+                        const note = &ctx.edit.patterns.ptr(pat_id).notes.items[note_i];
+                        note.pitch = pitchFromHeight(input.cursor_pos.y - rect.y + @as(i32, @trunc(self.scroll.y)));
+                        if (input.cursor_motion.x < 0) {
+                            const tick_offset = @min(note.first_tick, ticksFromWidth(input.cursor_motion.x));
                             note.first_tick -= tick_offset;
                             note.last_tick -= tick_offset;
                         } else {
-                            const tick_offset = ticksFromWidth(ctx.input.cur_motion.x);
+                            const tick_offset = ticksFromWidth(input.cursor_motion.x);
                             note.first_tick += tick_offset;
                             note.last_tick += tick_offset;
                         }
                     },
 
                     .note_start => |note_i| {
-                        const note = &ctx.edit.track.patterns[pat_i].notes[note_i];
-                        note.first_tick = @min(note.last_tick, self.tickFromX(ctx.input.cur_pos.x, rect.x));
+                        const note = &ctx.edit.patterns.constPtr(pat_id).notes.items[note_i];
+                        note.first_tick = @min(note.last_tick, ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x))));
                     },
 
                     .note_end => |note_i| {
-                        const note = &ctx.edit.track.patterns[pat_i].notes[note_i];
-                        note.last_tick = @max(note.first_tick, self.tickFromX(ctx.input.cur_pos.x, rect.x));
+                        const note = &ctx.edit.patterns.constPtr(pat_id).notes.items[note_i];
+                        note.last_tick = @max(note.first_tick, ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x))));
                     },
 
                     else => {},
@@ -172,22 +197,10 @@ fn respond(self: *PianoRoll, ctx: *Ctx, rect: math.Rect(i32)) !void {
 
         .scroll => |event| {
             self.scroll.x = @max(0, self.scroll.x - event.amount.x);
-            self.scroll.y = @max(0, @min(full_h, self.scroll.y - event.amount.y));
+            self.scroll.y = @max(0, @min(full_height, self.scroll.y - event.amount.y));
         },
 
         else => {},
-    }
-}
-
-fn respondVScrollbar(self: *PianoRoll, ctx: *Ctx, rect: math.Rect(i32)) !void {
-    if (ctx.input.isActive(.accept))
-        self.scroll.y = @floatFromInt(@divTrunc((ctx.input.cur_pos.y - rect.y) * full_h, rect.h));
-}
-
-fn respondHScrollbar(self: *PianoRoll, ctx: *Ctx, rect: math.Rect(i32)) !void {
-    if (ctx.input.isActive(.accept)) {
-        if (self.pat_i) |pat_i|
-            self.scroll.x = @floatFromInt(@divTrunc((ctx.input.cur_pos.x - rect.x) * fullW(ctx.edit.track.patterns[pat_i]), rect.w));
     }
 }
 
@@ -201,11 +214,11 @@ fn fullW(pattern: synth.Track.Pattern) i32 {
 }
 
 /// Returns the cursor target at the given position.
-fn pick(self: PianoRoll, pat: synth.Track.Pattern, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
-    const tick = self.tickFromX(pos.x, off.x);
-    const pitch = self.pitchFromY(pos.y, off.y);
+fn pick(self: PianoRoll, pat: Edit.Pattern, pos: math.Vec2(i32), off: math.Vec2(i32)) Target {
+    const tick = ticksFromWidth(pos.x - off.x + @as(i32, @trunc(self.scroll.x)));
+    const pitch = pitchFromHeight(pos.y - off.y + @as(i32, @trunc(self.scroll.y)));
 
-    for (pat.notes, 0..) |note, note_i|
+    for (pat.notes.items, 0..) |note, note_i|
         if (note.first_tick <= tick and note.last_tick >= tick and note.pitch == pitch)
             return if (tick - note.first_tick < note_edge_width / tick_width)
                 .{ .note_start = @intCast(note_i) }
@@ -215,36 +228,4 @@ fn pick(self: PianoRoll, pat: synth.Track.Pattern, pos: math.Vec2(i32), off: mat
                 .{ .note = @intCast(note_i) };
 
     return .{ .none = .{ .tick = tick, .pitch = pitch } };
-}
-
-/// Converts the given width to a duration in ticks.
-///
-/// Widths are converted to their absolute value.
-fn ticksFromWidth(w: i32) u16 {
-    return @trunc(@as(f32, @floatFromInt(@abs(w))) / tick_width);
-}
-
-/// Converts the given duration to a width.
-fn widthFromTicks(ticks: u16) i32 {
-    return @trunc(@as(f32, ticks) * tick_width);
-}
-
-/// Returns the tick at the given x-coordinate.
-fn tickFromX(self: PianoRoll, x: i32, rect_x: i32) u16 {
-    return ticksFromWidth(x - rect_x + @as(i32, @trunc(self.scroll.x)));
-}
-
-/// Returns the x-coordinate of the given tick.
-fn xFromTick(self: PianoRoll, tick: u16, rect_x: i32) i32 {
-    return rect_x - @as(i32, @trunc(self.scroll.x)) + @as(i32, @trunc(@as(f32, tick) * tick_width));
-}
-
-/// Returns the pitch at the given y-coordinate.
-fn pitchFromY(self: PianoRoll, y: i32, rect_y: i32) u7 {
-    return @intCast(max_pitch -| @max(min_pitch, (y - rect_y + @as(i32, @trunc(self.scroll.y)))) / pitch_height);
-}
-
-/// Returns the y-coordinate of the given pitch.
-fn yFromPitch(self: PianoRoll, pitch: u7, rect_y: i32) i32 {
-    return rect_y - @as(i32, @trunc(self.scroll.y)) + @as(i32, max_pitch - pitch) * pitch_height;
 }

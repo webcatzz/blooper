@@ -1,12 +1,14 @@
 //! An editable track.
 
+const slot_map = @import("slot_map");
 const std = @import("std");
 const synth = @import("synth");
 
 const Edit = @This();
 
 tempo: u16 = 450,
-chans: std.ArrayList(Channel) = .empty,
+_channels: std.ArrayList(Channel) = .empty,
+patterns: slot_map.SlotMap(Pattern) = .empty,
 
 /// A stack of instructions for undoing recent changes.
 undo_stack: std.ArrayList(Change),
@@ -17,20 +19,41 @@ redo_stack: std.ArrayList(Change) = .empty,
 gpa: std.mem.Allocator,
 
 pub const Channel = struct {
+    type: Type = .melody,
     name: std.ArrayList(u8) = .empty,
     is_muted: bool = false,
-    sects: std.ArrayList(Section) = .empty,
+    sections: std.ArrayList(Section) = .empty,
+
+    pub const Type = enum {
+        melody,
+    };
 
     pub fn deinit(self: *Channel, gpa: std.mem.Allocator) void {
         self.name.deinit(gpa);
-        self.sects.deinit(gpa);
+        self.sections.deinit(gpa);
+    }
+
+    /// Inserts a section, maintaining the sortedness of the list. Returns its
+    /// new index, or `error.IndexOverflow` if no more valid indices exist.
+    pub fn insertSection(self: *Channel, gpa: std.mem.Allocator, section: Section) !u16 {
+        const index = std.sort.partitionPoint(Section, self.sections.items, section.first_tick, struct {
+            fn predicate(first_tick: u64, other_section: Section) bool {
+                return first_tick > other_section.first_tick;
+            }
+        }.predicate);
+
+        if (index >= std.math.maxInt(u16))
+            return error.IndexOverflow;
+
+        try self.sections.insert(gpa, index, section);
+        return @intCast(index);
     }
 
     /// Returns the index of the first section intersecting the given tick.
     pub fn partition(self: Channel, tick: u64) u16 {
-        return @intCast(std.sort.partitionPoint(Section, self.sects.items, tick, struct {
-            fn predicate(tick_: u64, sect: Section) bool {
-                return sect.last_tick < tick_;
+        return @intCast(std.sort.partitionPoint(Section, self.sections.items, tick, struct {
+            fn predicate(partition_tick: u64, sect: Section) bool {
+                return sect.last_tick < partition_tick;
             }
         }.predicate));
     }
@@ -39,23 +62,70 @@ pub const Channel = struct {
 pub const Section = struct {
     first_tick: u64,
     last_tick: u64,
+    data: union {
+        pattern: Pattern.Id,
+    },
 
     pub fn duration(self: Section) u64 {
         return self.last_tick - self.first_tick;
     }
 };
 
+pub const Pattern = struct {
+    notes: std.ArrayList(Note) = .empty,
+
+    pub const Id = slot_map.Id;
+
+    pub const Note = struct {
+        first_tick: u16,
+        last_tick: u16,
+        pitch: u7,
+        volume: u4 = 0xf,
+
+        pub fn duration(self: Note) u16 {
+            return self.last_tick - self.first_tick;
+        }
+    };
+
+    /// Frees the pattern.
+    ///
+    /// The pattern should not be used after calling this function.
+    pub fn deinit(self: *Pattern, gpa: std.mem.Allocator) void {
+        self.notes.deinit(gpa);
+    }
+
+    /// Inserts a note, maintaining the sortedness of the list. Returns its new
+    /// index, or `error.IndexOverflow` if no more valid indices exist.
+    pub fn insertNote(self: *Pattern, gpa: std.mem.Allocator, note: Note) !u16 {
+        const index = std.sort.partitionPoint(Note, self.notes.items, note.first_tick, struct {
+            fn predicate(first_tick: u16, other_note: Note) bool {
+                return first_tick > other_note.first_tick;
+            }
+        }.predicate);
+
+        if (index >= std.math.maxInt(u16))
+            return error.IndexOverflow;
+
+        try self.notes.insert(gpa, index, note);
+        return @intCast(index);
+    }
+};
+
 /// A discrete change.
 pub const Change = union(enum) {
-    insert_chan: struct { chan_i: u16, chan: Channel },
-    remove_chan: struct { chan_i: u16 },
+    insert_channel: struct { index: u16, channel: Channel },
+    remove_channel: struct { index: u16 },
 
-    insert_sect: struct { chan_i: u16, sect: Section },
-    remove_sect: struct { chan_i: u16, sect_i: u16 },
+    insert_section: struct { channel_index: u16, section: Section },
+    remove_section: struct { channel_index: u16, section_index: u16 },
+
+    insert_note: struct { pattern_id: Pattern.Id, note: Pattern.Note },
+    remove_note: struct { pattern_id: Pattern.Id, note_index: u16 },
 
     fn deinit(self: *Change, gpa: std.mem.Allocator) void {
         switch (self.*) {
-            .insert_chan => self.insert_chan.chan.deinit(gpa),
+            .insert_channel => self.insert_channel.channel.deinit(gpa),
+            else => {},
         }
     }
 
@@ -67,42 +137,47 @@ pub const Change = union(enum) {
 
     /// Inserts an empty channel at `chan_i`.
     fn insertChannel(edit: *Edit, chan_i: u16, chan: Channel) !void {
-        if (edit.chans.items.len >= std.math.maxInt(u16) - 1) {
+        if (edit._channels.items.len >= std.math.maxInt(u16) - 1) {
             @branchHint(.cold);
             return error.IndexOverflow;
         }
 
-        try edit.chans.insert(edit.gpa, chan_i, chan);
+        try edit._channels.insert(edit.gpa, chan_i, chan);
     }
 
     /// Removes the channel at `chan_i`.
     fn removeChannel(edit: *Edit, chan_i: u16) Channel {
-        return edit.chans.orderedRemove(chan_i);
+        return edit._channels.orderedRemove(chan_i);
     }
 
     /// Inserts `sect` into the channel at `chan_i`. Returns its new index.
     fn insertSection(edit: *Edit, chan_i: u16, sect: Section) !u16 {
-        const sects = &edit.chans.items[chan_i].sects;
-
-        if (sects.items.len >= std.math.maxInt(u16) - 1) {
-            @branchHint(.cold);
-            return error.IndexOverflow;
-        }
-
-        const impl = struct {
-            fn cmpSections(tick: u64, section: Section) bool {
-                return tick > section.first_tick;
-            }
-        };
-
-        const i: u16 = @intCast(std.sort.partitionPoint(Section, sects.items, sect.first_tick, impl.cmpSections));
-        try sects.insert(edit.gpa, i, sect);
-        return i;
+        return edit._channels.items[chan_i].insertSection(edit.gpa, sect);
     }
 
     /// Removes the section at `sect_i` from the channel at `chan_i`.
     fn removeSection(edit: *Edit, chan_i: u16, sect_i: u16) Section {
-        return edit.chans.items[chan_i].sects.orderedRemove(sect_i);
+        return edit._channels.items[chan_i].sections.orderedRemove(sect_i);
+    }
+
+    /// Creates a new pattern and returns its ID.
+    fn addPattern(edit: *Edit) !Pattern.Id {
+        return edit.patterns.insert(edit.gpa, .{});
+    }
+
+    /// Removes the pattern with `id`.
+    fn removePattern(edit: *Edit, id: Pattern.Id) void {
+        edit.patterns.remove(id);
+    }
+
+    /// Inserts `note` into the pattern with `pattern_id`.
+    fn insertNote(edit: *Edit, pattern_id: Pattern.Id, note: Pattern.Note) !u16 {
+        return edit.patterns.ptr(pattern_id).insertNote(edit.gpa, note);
+    }
+
+    /// Removes the note at `note_index` from the pattern with `pattern_id`.
+    fn removeNote(edit: *Edit, pattern_id: Pattern.Id, note_index: u16) Pattern.Note {
+        return edit.patterns.ptr(pattern_id).notes.orderedRemove(note_index);
     }
 };
 
@@ -123,55 +198,87 @@ pub fn init(gpa: std.mem.Allocator) !Edit {
 ///
 /// The edit should not be used after calling this function.
 pub fn deinit(self: *Edit) void {
-    for (self.chans.items) |*chan|
+    for (self._channels.items) |*chan|
         chan.deinit(self.gpa);
-    self.chans.deinit(self.gpa);
+    self._channels.deinit(self.gpa);
+
+    var pattern_iterator = self.patterns.ptrIterator();
+    while (pattern_iterator.next()) |pattern|
+        pattern.deinit(self.gpa);
+    self.patterns.deinit(self.gpa);
 
     for (self.undo_stack.items) |*change|
-        switch (change.*) {
-            .insert_chan => change.insert_chan.chan.deinit(self.gpa),
-            else => {},
-        };
+        change.deinit(self.gpa);
     self.undo_stack.deinit(self.gpa);
 
     for (self.redo_stack.items) |*change|
-        switch (change.*) {
-            .insert_chan => change.insert_chan.chan.deinit(self.gpa),
-            else => {},
-        };
+        change.deinit(self.gpa);
     self.redo_stack.deinit(self.gpa);
 
     self.* = undefined;
 }
 
-/// Inserts an empty channel at `chan_i`.
-pub fn insertChannel(self: *Edit, chan_i: u16) !void {
-    try Change.insertChannel(self, chan_i, .{});
+/// Returns a slice containing all channels in the track.
+pub fn channels(self: Edit) []Channel {
+    return self._channels.items;
 }
 
-/// Removes the channel at `chan_i`.
-pub fn removeChannel(self: *Edit, chan_i: u16) void {
-    Change.removeChannel(self, chan_i);
+/// Inserts an empty channel at `index`.
+pub fn insertChannel(self: *Edit, index: u16) !void {
+    try Change.insertChannel(self, index, .{});
+    self.pushUndo(.{ .remove_channel = .{ .index = index } });
 }
 
-/// Inserts `sect` into the channel at `chan_i`. Returns its new index.
+/// Removes the channel at `index`.
+pub fn removeChannel(self: *Edit, index: u16) void {
+    const channel = Change.removeChannel(self, index);
+    self.pushUndo(.{ .insert_channel = .{ .index = index, .channel = channel } });
+}
+
+/// Inserts `sect` into the channel at `channel_index`. Returns its new index.
 ///
 /// Note that the index is not stable and may change if the channel is modified.
-pub fn insertSection(self: *Edit, chan_i: u16, sect: Section) !u16 {
-    return try Change.insertSection(self, chan_i, sect);
+pub fn insertSection(self: *Edit, channel_index: u16, section: Section) !u16 {
+    const section_index = try Change.insertSection(self, channel_index, section);
+    self.pushUndo(.{ .remove_section = .{ .channel_index = channel_index, .section_index = section_index } });
+    return section_index;
 }
 
-/// Removes the section at `sect_i` from the channel at `chan_i`.
-pub fn removeSection(self: *Edit, chan_i: u16, sect_i: u16) void {
-    _ = Change.removeSection(self, chan_i, sect_i);
+/// Removes the section at `section_index` from the channel at `channel_index`.
+pub fn removeSection(self: *Edit, channel_index: u16, section_index: u16) void {
+    const section = Change.removeSection(self, channel_index, section_index);
+    self.pushUndo(.{ .insert_section = .{ .channel_index = channel_index, .section = section } });
+}
+
+pub fn addPattern(self: *Edit) !Pattern.Id {
+    return Change.addPattern(self);
+}
+
+pub fn removePattern(self: *Edit, id: Pattern.Id) void {
+    return Change.removePattern(self, id);
+}
+
+/// Inserts `note` into the pattern with `pattern_id`.
+pub fn insertNote(self: *Edit, pattern_id: Pattern.Id, note: Pattern.Note) !u16 {
+    const note_index = try Change.insertNote(self, pattern_id, note);
+    self.pushUndo(.{ .remove_note = .{ .pattern_id = pattern_id, .note_index = note_index } });
+    return note_index;
+}
+
+/// Removes the note at `note_index` from the pattern with `pattern_id`.
+pub fn removeNote(self: *Edit, pattern_id: Pattern.Id, note_index: u16) void {
+    const note = Change.removeNote(self, pattern_id, note_index);
+    self.pushUndo(.{ .insert_note = .{ .pattern_id = pattern_id, .note = note } });
 }
 
 /// Pushes `change` onto the undo stack.
 fn pushUndo(self: *Edit, change: Change) void {
-    if (self.undo_stack.items.len == self.undo_stack.capacity)
-        self.undo_stack.orderedRemove(0).deinit(self.gpa);
+    if (self.undo_stack.items.len == self.undo_stack.capacity) {
+        var old_change = self.undo_stack.orderedRemove(0);
+        old_change.deinit(self.gpa);
+    }
 
-    try self.undo_stack.appendAssumeCapacity(change);
+    self.undo_stack.appendAssumeCapacity(change);
 }
 
 /// Pushes `change` onto the undo stack and clears the redo stack.
