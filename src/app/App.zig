@@ -59,7 +59,7 @@ pub fn iter(self: *App) !void {
             self.piano_roll.switchPattern(self.ctx.edit
                 .channels()[section_coords.channel_index]
                 .sections.items[section_coords.section_index]
-                .data.pattern);
+                .data.pattern_id);
         },
 
         else => {},

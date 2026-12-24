@@ -5,6 +5,7 @@ const core = @import("core");
 const Ctx = @import("../Ctx.zig");
 const Edit = @import("../Edit.zig");
 const math = @import("math");
+const std = @import("std");
 const synth = @import("synth");
 const Ui = @import("../Ui.zig");
 
@@ -21,7 +22,7 @@ skeleton_width: i32 = 50,
 /// The width used to represent a tick, in pixels.
 const tick_width = 0.5;
 /// The height of a channel, in pixels.
-const chan_height = 10;
+const channel_height = 10;
 /// The maximum distance from the horizontal edges of a section that, when
 /// receiving input, will begin resizing the section rather than moving it.
 const sect_edge_width = 2;
@@ -63,12 +64,12 @@ fn widthFromTicks(ticks: u64) i32 {
 
 /// Converts `height` to a number of channels.
 fn channelCountFromHeight(height: i32) u16 {
-    return @intCast(@divTrunc(height, chan_height));
+    return @intCast(@divTrunc(height, channel_height));
 }
 
 /// Converts the `channel_count` to a height.
 fn heightFromChannelCount(channel_count: u16) i32 {
-    return @as(i32, channel_count) * chan_height;
+    return @as(i32, channel_count) * channel_height;
 }
 
 /// Draws the timeline.
@@ -200,7 +201,7 @@ fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) void {
             ui,
             chan,
             main_rect.x,
-            main_rect.y - y_scroll + @as(i32, @intCast(chan_i)) * chan_height,
+            main_rect.y - y_scroll + @as(i32, @intCast(chan_i)) * channel_height,
             main_rect.w,
         );
 
@@ -272,12 +273,14 @@ fn drawBody(
 
     const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.channels().len));
     for (ctx.edit.channels()[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
-        self.drawBodyChannel(
+        drawBodyChannel(
             ui,
+            ctx.edit,
             chan,
             main_rect.x,
-            main_rect.y + @as(i32, @intCast(chan_i)) * chan_height - @as(i32, @trunc(self.scroll.y)),
+            main_rect.y + @as(i32, @intCast(chan_i)) * channel_height - @as(i32, @trunc(self.scroll.y)),
             main_rect.w,
+            scroll.x,
             chan_i % 2 == 1,
         );
 
@@ -298,21 +301,73 @@ fn drawBodyTopBar(ui: *Ui, x: i32, y: i32, width: i32, x_scroll: i32) void {
     // ui.unclip();
 }
 
-fn drawBodyChannel(self: *const Timeline, ui: *Ui, chan: Edit.Channel, x: i32, y: i32, width: i32, is_odd: bool) void {
-    const min_tick = ticksFromWidth(@trunc(self.scroll.x));
+fn drawBodyChannel(ui: *Ui, edit: Edit, chan: Edit.Channel, x: i32, y: i32, width: i32, x_scroll: i32, is_odd: bool) void {
+    const min_tick = ticksFromWidth(x_scroll);
     const max_tick = ticksFromWidth(width);
 
     if (is_odd)
-        ui.queue.drawSpriteRepeat(.dither_2, .{ .x = x, .y = y, .w = width, .h = chan_height });
+        ui.queue.drawSpriteRepeat(.dither_2, .{ .x = x, .y = y, .w = width, .h = channel_height });
 
-    for (chan.sections.items[chan.partition(min_tick)..]) |sect| {
-        if (sect.first_tick > max_tick) break;
-        drawBodySection(ui, widthFromTicks(sect.first_tick) + x - @as(i32, @trunc(self.scroll.x)), y, widthFromTicks(sect.duration()));
+    var sections = chan.sections.items[chan.partition(min_tick)..];
+    for (sections, 0..) |section, i|
+        if (section.first_tick > max_tick) {
+            sections.len = i;
+            break;
+        };
+
+    for (sections) |section|
+        drawBodySection(
+            ui,
+            widthFromTicks(section.first_tick) + x - x_scroll,
+            y,
+            widthFromTicks(section.duration()),
+        );
+
+    switch (chan.type) {
+        .melody => for (sections) |section|
+            drawBodySectionPattern(
+                ui,
+                edit.patterns.get(section.data.pattern_id),
+                section.first_tick,
+                section.last_tick,
+                .{
+                    .x = widthFromTicks(section.first_tick) + x - x_scroll,
+                    .y = y + 1,
+                    .w = widthFromTicks(section.duration()),
+                    .h = channel_height - 2,
+                },
+            ),
     }
 }
 
 fn drawBodySection(ui: *Ui, x: i32, y: i32, width: i32) void {
-    ui.queue.drawSprite9Patch(.section, .{ .x = x, .y = y, .w = width, .h = chan_height });
+    ui.queue.drawSprite9Patch(.section, .{ .x = x, .y = y, .w = width, .h = channel_height });
+}
+
+fn drawBodySectionPattern(ui: *Ui, pattern: Edit.Pattern, first_tick: u64, last_tick: u64, rect: math.Rect(i32)) void {
+    const notes = pattern.slice(0, @intCast(last_tick - first_tick));
+    if (notes.len == 0) return;
+
+    ui.clip(rect);
+
+    var min_pitch = notes[0].pitch;
+    var max_pitch = min_pitch;
+    for (notes[1..]) |note| {
+        min_pitch = @min(min_pitch, note.pitch);
+        max_pitch = @max(max_pitch, note.pitch);
+    }
+    const pitch_height = @as(f32, @floatFromInt(rect.h)) / (max_pitch - min_pitch + 1);
+    const pitch_height_ceil: i32 = @ceil(pitch_height);
+
+    for (notes) |note|
+        ui.queue.drawSprite9Patch(.blank, .{
+            .x = widthFromTicks(note.first_tick) + rect.x,
+            .y = @as(i32, @trunc((max_pitch - note.pitch) * pitch_height)) + rect.y,
+            .w = widthFromTicks(note.duration()),
+            .h = pitch_height_ceil,
+        });
+
+    ui.unclip();
 }
 
 fn drawBodySelection(ui: *Ui, selection: Selection, ctx: Ctx, offset: math.Vec2(i32)) void {
@@ -325,7 +380,7 @@ fn drawBodySelection(ui: *Ui, selection: Selection, ctx: Ctx, offset: math.Vec2(
                 .x = widthFromTicks(section.first_tick) + offset.x,
                 .y = heightFromChannelCount(coords.channel_index) + offset.y,
                 .w = widthFromTicks(section.duration()),
-                .h = chan_height,
+                .h = channel_height,
             });
         },
     }
@@ -333,8 +388,8 @@ fn drawBodySelection(ui: *Ui, selection: Selection, ctx: Ctx, offset: math.Vec2(
 
 /// Returns the minimum and maximum indices of visible channels.
 fn visibleChannelRange(height: i32, y_scroll: i32, max_i: u16) struct { u16, u16 } {
-    const min_chan_i: u16 = @intCast(@divTrunc(y_scroll, chan_height));
-    const max_chan_i = min_chan_i + @as(u16, @intCast(@divTrunc(height, chan_height))) + 1;
+    const min_chan_i: u16 = @intCast(@divTrunc(y_scroll, channel_height));
+    const max_chan_i = min_chan_i + @as(u16, @intCast(@divTrunc(height, channel_height))) + 1;
     return .{ @min(min_chan_i, max_i), @min(max_chan_i, max_i) };
 }
 
@@ -351,7 +406,7 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                             .first_tick = chan_pos.tick,
                             .last_tick = chan_pos.tick + 64,
                             .data = switch (ctx.edit.channels()[chan_pos.chan_i].type) {
-                                .melody => .{ .pattern = try ctx.edit.addPattern() },
+                                .melody => .{ .pattern_id = try ctx.edit.addPattern() },
                             },
                         });
                         self.sel = .{ .sect_end = .{ .channel_index = chan_pos.chan_i, .section_index = sect_i } };
@@ -444,7 +499,7 @@ fn fullW(track: Edit) i32 {
 
 /// Returns the full height of a timeline displaying the given track.
 fn fullH(track: Edit) i32 {
-    return @as(i32, @intCast(track._channels.items.len)) * chan_height;
+    return @as(i32, @intCast(track._channels.items.len)) * channel_height;
 }
 
 /// Returns the cursor target at the given position.

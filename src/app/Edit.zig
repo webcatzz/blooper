@@ -63,7 +63,7 @@ pub const Section = struct {
     first_tick: u64,
     last_tick: u64,
     data: union {
-        pattern: Pattern.Id,
+        pattern_id: Pattern.Id,
     },
 
     pub fn duration(self: Section) u64 {
@@ -108,6 +108,25 @@ pub const Pattern = struct {
 
         try self.notes.insert(gpa, index, note);
         return @intCast(index);
+    }
+
+    /// Returns the index of the first note intersecting the given tick.
+    pub fn partition(self: Pattern, tick: u64) u16 {
+        return @intCast(std.sort.partitionPoint(Note, self.notes.items, tick, struct {
+            fn predicate(partition_tick: u64, note: Note) bool {
+                return note.last_tick < partition_tick;
+            }
+        }.predicate));
+    }
+
+    /// Returns a slice containing all notes intersecting the range between
+    /// `first_tick` and `last_tick` (inclusive).
+    pub fn slice(self: Pattern, first_tick: u16, last_tick: u16) []Note {
+        const min_index = self.partition(first_tick);
+        for (self.notes.items[min_index..], 0..) |note, i|
+            if (note.first_tick > last_tick)
+                return self.notes.items[min_index..i];
+        return self.notes.items[min_index..];
     }
 };
 
