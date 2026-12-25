@@ -57,7 +57,7 @@ pub fn iter(self: *App) !void {
     switch (self.timeline.sel) {
         .sect, .sect_start, .sect_end => |section_coords| {
             self.piano_roll.switchPattern(self.ctx.edit
-                .channels()[section_coords.channel_index]
+                .channels.items[section_coords.channel_index]
                 .sections.items[section_coords.section_index]
                 .data.pattern_id);
         },

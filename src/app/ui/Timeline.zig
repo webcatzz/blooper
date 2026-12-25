@@ -195,8 +195,8 @@ fn drawSkeleton(ui: *Ui, ctx: Ctx, rect: math.Rect(i32), y_scroll: i32) void {
     const main_rect = full_rect.shrink(.all(1));
     ui.clip(full_rect);
 
-    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, y_scroll, @truncate(ctx.edit.channels().len));
-    for (ctx.edit.channels()[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
+    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, y_scroll, @truncate(ctx.edit.channels.items.len));
+    for (ctx.edit.channels.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
         drawSkeletonChannel(
             ui,
             chan,
@@ -221,7 +221,7 @@ fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) void {
         .callback = .wrap(struct {
             fn callback(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)) !void {
                 if (input.wasJustActivated(.accept))
-                    try ctx.edit.insertChannel(@intCast(ctx.edit.channels().len));
+                    try ctx.edit.insertChannel(@intCast(ctx.edit.channels.items.len));
             }
         }.callback),
     });
@@ -271,8 +271,8 @@ fn drawBody(
     ui.clip(full_rect);
     ui.flag(full_rect, .{ .callback = .with(@constCast(self), respondBody) });
 
-    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.channels().len));
-    for (ctx.edit.channels()[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
+    const min_chan_i, const max_chan_i = visibleChannelRange(main_rect.h, @trunc(self.scroll.y), @truncate(ctx.edit.channels.items.len));
+    for (ctx.edit.channels.items[min_chan_i..max_chan_i], min_chan_i..) |chan, chan_i|
         drawBodyChannel(
             ui,
             ctx.edit,
@@ -375,7 +375,7 @@ fn drawBodySelection(ui: *Ui, selection: Selection, ctx: Ctx, offset: math.Vec2(
         .none => {},
 
         .sect, .sect_start, .sect_end => |coords| {
-            const section = ctx.edit.channels()[coords.channel_index].sections.items[coords.section_index];
+            const section = ctx.edit.channels.items[coords.channel_index].sections.items[coords.section_index];
             ui.outline(.{
                 .x = widthFromTicks(section.first_tick) + offset.x,
                 .y = heightFromChannelCount(coords.channel_index) + offset.y,
@@ -405,7 +405,7 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                         const sect_i = try ctx.edit.insertSection(chan_pos.chan_i, .{
                             .first_tick = chan_pos.tick,
                             .last_tick = chan_pos.tick + 64,
-                            .data = switch (ctx.edit.channels()[chan_pos.chan_i].type) {
+                            .data = switch (ctx.edit.channels.items[chan_pos.chan_i].type) {
                                 .melody => .{ .pattern_id = try ctx.edit.addPattern() },
                             },
                         });
@@ -431,7 +431,7 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
             if (input.isActive(.accept))
                 switch (self.sel) {
                     .sect => |sect_coords| {
-                        const sect = &ctx.edit.channels()[sect_coords.channel_index].sections.items[sect_coords.section_index];
+                        const sect = &ctx.edit.channels.items[sect_coords.channel_index].sections.items[sect_coords.section_index];
                         if (input.cursor_motion.x < 0) {
                             const tick_offset = @min(sect.first_tick, ticksFromWidth(input.cursor_motion.x));
                             sect.first_tick -= tick_offset;
@@ -444,12 +444,12 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                     },
 
                     .sect_start => |sect_coords| {
-                        const sect = &ctx.edit.channels()[sect_coords.channel_index].sections.items[sect_coords.section_index];
+                        const sect = &ctx.edit.channels.items[sect_coords.channel_index].sections.items[sect_coords.section_index];
                         sect.first_tick = @min(sect.last_tick, ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x))));
                     },
 
                     .sect_end => |sect_coords| {
-                        const sect = &ctx.edit.channels()[sect_coords.channel_index].sections.items[sect_coords.section_index];
+                        const sect = &ctx.edit.channels.items[sect_coords.channel_index].sections.items[sect_coords.section_index];
                         sect.last_tick = @max(sect.first_tick, ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x))));
                     },
 
@@ -489,7 +489,7 @@ fn respondPlayButton(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)
 /// Returns the full width of a timeline displaying the given track.
 fn fullW(track: Edit) i32 {
     var last_tick: u64 = 0;
-    for (track._channels.items) |chan| {
+    for (track.channels.items) |chan| {
         for (chan.sections.items) |sect|
             last_tick = @max(last_tick, sect.last_tick);
     }
@@ -499,7 +499,7 @@ fn fullW(track: Edit) i32 {
 
 /// Returns the full height of a timeline displaying the given track.
 fn fullH(track: Edit) i32 {
-    return @as(i32, @intCast(track._channels.items.len)) * channel_height;
+    return @as(i32, @intCast(track.channels.items.len)) * channel_height;
 }
 
 /// Returns the cursor target at the given position.
@@ -507,10 +507,10 @@ fn pick(self: Timeline, track: Edit, pos: math.Vec2(i32), off: math.Vec2(i32)) T
     const tick = ticksFromWidth(pos.x - off.x + @as(i32, @trunc(self.scroll.x)));
     const chan_i = channelCountFromHeight(pos.y - off.y + @as(i32, @trunc(self.scroll.y)));
 
-    if (chan_i >= track._channels.items.len)
+    if (chan_i >= track.channels.items.len)
         return .none;
 
-    const chan = track._channels.items[chan_i];
+    const chan = track.channels.items[chan_i];
 
     for (chan.sections.items, 0..) |sect, sect_i|
         if (sect.first_tick <= tick and sect.last_tick >= tick)

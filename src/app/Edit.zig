@@ -7,7 +7,7 @@ const synth = @import("synth");
 const Edit = @This();
 
 tempo: u16 = 450,
-_channels: std.ArrayList(Channel) = .empty,
+channels: std.ArrayList(Channel) = .empty,
 patterns: slot_map.SlotMap(Pattern) = .empty,
 
 /// A stack of instructions for undoing recent changes.
@@ -156,27 +156,27 @@ pub const Change = union(enum) {
 
     /// Inserts an empty channel at `chan_i`.
     fn insertChannel(edit: *Edit, chan_i: u16, chan: Channel) !void {
-        if (edit._channels.items.len >= std.math.maxInt(u16) - 1) {
+        if (edit.channels.items.len >= std.math.maxInt(u16) - 1) {
             @branchHint(.cold);
             return error.IndexOverflow;
         }
 
-        try edit._channels.insert(edit.gpa, chan_i, chan);
+        try edit.channels.insert(edit.gpa, chan_i, chan);
     }
 
     /// Removes the channel at `chan_i`.
     fn removeChannel(edit: *Edit, chan_i: u16) Channel {
-        return edit._channels.orderedRemove(chan_i);
+        return edit.channels.orderedRemove(chan_i);
     }
 
     /// Inserts `sect` into the channel at `chan_i`. Returns its new index.
     fn insertSection(edit: *Edit, chan_i: u16, sect: Section) !u16 {
-        return edit._channels.items[chan_i].insertSection(edit.gpa, sect);
+        return edit.channels.items[chan_i].insertSection(edit.gpa, sect);
     }
 
     /// Removes the section at `sect_i` from the channel at `chan_i`.
     fn removeSection(edit: *Edit, chan_i: u16, sect_i: u16) Section {
-        return edit._channels.items[chan_i].sections.orderedRemove(sect_i);
+        return edit.channels.items[chan_i].sections.orderedRemove(sect_i);
     }
 
     /// Creates a new pattern and returns its ID.
@@ -217,9 +217,9 @@ pub fn init(gpa: std.mem.Allocator) !Edit {
 ///
 /// The edit should not be used after calling this function.
 pub fn deinit(self: *Edit) void {
-    for (self._channels.items) |*chan|
+    for (self.channels.items) |*chan|
         chan.deinit(self.gpa);
-    self._channels.deinit(self.gpa);
+    self.channels.deinit(self.gpa);
 
     var pattern_iterator = self.patterns.ptrIterator();
     while (pattern_iterator.next()) |pattern|
@@ -235,11 +235,6 @@ pub fn deinit(self: *Edit) void {
     self.redo_stack.deinit(self.gpa);
 
     self.* = undefined;
-}
-
-/// Returns a slice containing all channels in the track.
-pub fn channels(self: Edit) []Channel {
-    return self._channels.items;
 }
 
 /// Inserts an empty channel at `index`.
