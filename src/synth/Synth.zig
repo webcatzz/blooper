@@ -1,139 +1,156 @@
-//! Synthesizes audio from track data.
+//! Synthesizes audio.
 
+const chip = @import("chip.zig");
 const data = @import("data.zig");
 const pitch_util = @import("pitch.zig");
 const std = @import("std");
+const sync = @import("sync");
 
 const Synth = @This();
 
-/// The synth's current position, in ticks.
-tick: u64 = 0,
-/// The number of sequential samples synthesized since the last seek operation.
-smps_synthed: u64 = 0,
-/// The number of samples left in the current tick.
-smps_left_in_tick: u32 = 0,
+sequence: data.Sequence = .empty,
+/// The synth's current index into `sequence`.
+index: usize = 0,
+/// The number of ticks left until the next instruction is run.
+ticks_left_in_delay: u32 = 0,
+/// The number of frames left in the current tick.
+frames_left_in_tick: u32 = 0,
+/// The number of sequential frames synthesized since the last seek operation.
+frames_synthesized: u32 = 0,
+/// If `true`, the synth should not synthesize audio.
+is_paused: bool = true,
 
-// chans: std.ArrayList(Channel) = .empty,
+pitches: std.AutoHashMap(u7, void),
 
-// const Channel = struct {
-//     /// Currently active notes.
-//     notes: std.ArrayList(Note) = .empty,
+/// The speed at which audio is synthesized, in ticks-per-second.
+const tempo = 450;
 
-//     fn update(self: *Channel, gpa: std.mem.Allocator, chan: data.Channel, pats: []const Track.Pattern, tick: u64) !void {
-//         self.notes.clearRetainingCapacity();
+/// An audio buffer.
+pub const AudioBuffer = struct {
+    /// A pointer to `frame_count` frames, each with `channel_count` channels.
+    ptr: [*]f32,
+    /// The number of frames in the buffer.
+    frame_count: u32,
+    /// The number of channels per frame.
+    channel_count: u32,
 
-//         const sect = init: {
-//             for (chan.sections) |sect|
-//                 if (sect.first_tick <= tick and sect.last_tick >= tick)
-//                     break :init sect;
-//             return;
-//         };
+    /// Returns the number of samples in the buffer.
+    pub fn sampleCount(self: AudioBuffer) usize {
+        return self.frame_count * self.channel_count;
+    }
 
-//         for (pats[sect.pat_i].notes) |note|
-//             if (sect.first_tick + note.first_tick <= tick and sect.first_tick + note.last_tick >= tick)
-//                 try self.notes.append(gpa, .{ .pitch = note.pitch, .volume = note.volume });
-//     }
+    /// Returns a slice of the buffer starting with the `offset`th frame and
+    /// containing `count` frames.
+    ///
+    /// Asserts that `offset` and `count` are within bounds.
+    pub fn slice(self: AudioBuffer, offset: u32, count: u32) AudioBuffer {
+        std.debug.assert(offset + count <= self.frame_count);
+        return .{
+            .ptr = self.ptr + offset * self.channel_count,
+            .frame_count = count,
+            .channel_count = self.channel_count,
+        };
+    }
 
-//     fn synth(self: *Channel, smp_off: usize, smp_rate: u32, output: []f32) void {
-//         const scale = 1 / @as(f32, @floatFromInt(self.notes.items.len));
+    /// Adds `amount` to the sample in `channel` in `frame`.
+    ///
+    /// Asserts that `frame` and `channel` are within bounds.
+    pub fn add(self: AudioBuffer, frame: u32, channel: u32, amount: f32) void {
+        std.debug.assert(frame < self.frame_count);
+        std.debug.assert(channel < self.channel_count);
+        self.ptr[frame * self.channel_count + channel] += amount;
+    }
+};
 
-//         for (self.notes.items) |*note|
-//             for (output, 0..) |*smp, i| {
-//                 const phase = @as(f32, @floatFromInt(smp_off + i)) * pitch_util.freq(note.pitch) / @as(f32, @floatFromInt(smp_rate));
-//                 const phase_fract = phase - @trunc(phase);
-
-//                 smp.* += chipPulse(phase_fract, 0.5) * @as(f32, @floatFromInt(note.volume)) / 0xff * scale;
-//             };
-//     }
-// };
-
-// const Note = struct {
-//     pitch: u7,
-//     volume: u4,
-// };
+/// Returns a new synth.
+///
+/// The synth is owned by the caller and should be freed by calling `deinit`.
+pub fn init(gpa: std.mem.Allocator) !Synth {
+    return .{
+        .pitches = .init(gpa),
+    };
+}
 
 /// Frees the synth.
 ///
 /// The synth should not be used after this function is called.
 pub fn deinit(self: *Synth, gpa: std.mem.Allocator) void {
-    _ = self;
+    self.sequence.deinit(gpa);
+}
+
+/// Iterates the synth. Unless `self.is_paused`, the synth will synthesize audio
+/// into `output`.
+pub fn iter(self: *Synth, gpa: std.mem.Allocator, output: AudioBuffer, frame_rate: u32) !void {
     _ = gpa;
-    // for (self.chans.items) |*chan|
-    //     chan.notes.deinit(gpa);
-    // self.chans.deinit(gpa);
+
+    // Generates audio
+
+    if (self.is_paused) return;
+
+    var frame_index: u32 = 0;
+    while (frame_index < output.frame_count) : (frame_index += 1) {
+        // Updates
+
+        if (self.frames_left_in_tick == 0)
+            try self.advance(frame_rate);
+
+        // Synthesizes
+
+        const frame_count = @min(self.frames_left_in_tick, output.frame_count - frame_index);
+
+        self.synthesize(output.slice(frame_index, frame_count), frame_rate, self.frames_synthesized);
+
+        frame_index += frame_count;
+        self.frames_synthesized += frame_count;
+        self.frames_left_in_tick -= frame_count;
+    }
 }
 
-/// Synthesizes audio from `track` into `output`.
-///
-/// If this function is called, the synth should be freed by calling `deinit`.
-pub fn run(self: *Synth, gpa: std.mem.Allocator, track: data.Track, smp_rate: u32, output: []f32) !void {
-    _ = self;
-    _ = gpa;
-    _ = track;
-    _ = smp_rate;
-    _ = output;
-
-    // // Resizes channels to accomodate track
-
-    // const old_chan_count = self.chans.items.len;
-    // if (track.channels.len < self.chans.items.len)
-    //     for (self.chans.items[track.channels.len..]) |*chan|
-    //         chan.notes.deinit(gpa);
-    // try self.chans.resize(gpa, track.channels.len);
-    // for (self.chans.items[old_chan_count..]) |*chan|
-    //     chan.notes = .empty;
-
-    // var smp_i: u32 = 0;
-    // while (smp_i < output.len) {
-    //     // Updates if necessary
-
-    //     if (self.smps_left_in_tick == 0) {
-    //         self.tick += 1;
-    //         self.smps_left_in_tick = smp_rate / track.tempo;
-
-    //         for (self.chans.items, track.channels) |*synth_chan, track_chan|
-    //             try synth_chan.update(gpa, track_chan, track.patterns, self.tick);
-    //     }
-
-    //     // Synthesizes
-
-    //     const run_len = @min(self.smps_left_in_tick, output.len - smp_i);
-
-    //     for (self.chans.items) |*chan|
-    //         chan.synth(self.smps_synthed, smp_rate, output[smp_i..][0..run_len]);
-
-    //     smp_i += run_len;
-    //     self.smps_synthed += run_len;
-    //     self.smps_left_in_tick -= run_len;
-    // }
+/// Advances the synth forward by a tick.
+fn advance(self: *Synth, frame_rate: u32) !void {
+    self.ticks_left_in_delay -|= 1;
+    try self.update(frame_rate);
 }
 
-/// Seeks to the given position, in ticks.
-pub fn seek(self: *Synth, tick: u64) void {
-    self.tick = tick;
-    self.smps_synthed = 0;
+/// Updates the synth's state, running the next instruction if necessary.
+fn update(self: *Synth, frame_rate: u32) !void {
+    self.frames_left_in_tick = frame_rate / tempo;
+
+    if (self.ticks_left_in_delay == 0) {
+        try self.run(self.sequence.events.items[self.index].instruction);
+        self.index = (self.index + 1) % self.sequence.events.items.len;
+        self.ticks_left_in_delay = self.sequence.events.items[self.index].delay;
+    }
 }
 
-/// Samples a pulse wave with the given duty cycle at the given phase.
-///
-/// - `phase` should be a value in \[0.0, 1.0).
-/// - `duty` should be a value in \[0.0, 1.0) representing the ratio of the
-///   pulse duration to the total period, e.g. `0.25` for a 1/4 pulse or `0.5`
-///   for a square wave.
-pub fn chipPulse(phase: f32, duty: f32) f32 {
-    return @floatFromInt(@intFromBool(phase <= duty));
+/// Synthesizes audio from the current state of the synth into `output`.
+fn synthesize(self: Synth, output: AudioBuffer, frame_rate: u32, frame_offset: u32) void {
+    const scale = 1 / @as(f32, @floatFromInt(self.pitches.count()));
+    var pitch_iter = self.pitches.keyIterator();
+    while (pitch_iter.next()) |pitch| {
+        for (0..output.frame_count) |frame|
+            for (0..output.channel_count) |channel| {
+                const phase = @as(f32, @floatFromInt(frame_offset + frame)) * pitch_util.freq(pitch.*) / @as(f32, @floatFromInt(frame_rate));
+                const phase_fract = phase - @trunc(phase);
+
+                output.add(@intCast(frame), @intCast(channel), chip.pulse(phase_fract, 0.5) * scale);
+            };
+    }
 }
 
-/// Samples a triangle wave at the given phase.
-///
-/// - `phase` should be a value in \[0.0, 1.0).
-pub fn chipTriangle(phase: f32) f32 {
-    return @abs(phase - @round(phase)) * 2;
+/// Runs `instruction`.
+fn run(self: *Synth, instruction: data.Instruction) !void {
+    switch (instruction) {
+        .start_note => |pitch| try self.pitches.put(pitch, {}),
+        .end_note => |pitch| _ = self.pitches.remove(pitch),
+    }
 }
 
-/// Samples a sine wave at the given phase.
-///
-/// - `phase` should be a value in \[0.0, 1.0).
-pub fn chipSine(phase: f32) f32 {
-    return @sin(phase * std.math.tau);
+/// Resets the synth to its initial state.
+pub fn reset(self: *Synth) void {
+    self.index = 0;
+    self.ticks_left_in_delay = 0;
+    self.frames_left_in_tick = 0;
+    self.frames_synthesized = 0;
+    self.pitches.clearRetainingCapacity();
 }

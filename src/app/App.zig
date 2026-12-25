@@ -1,14 +1,14 @@
-//! Application harness.
+//! Application interface.
 //!
-//! Defines the callbacks called by `loop.run`.
+//! Implements callbacks called by `core.loop.run`.
 
-const action = @import("action.zig");
 const core = @import("core");
 const Ctx = @import("Ctx.zig");
-const Edit = @import("Edit.zig");
 const math = @import("math");
 const PianoRoll = @import("ui/PianoRoll.zig");
 const std = @import("std");
+const sync = @import("sync");
+const synth_lib = @import("synth");
 const Timeline = @import("ui/Timeline.zig");
 const Ui = @import("Ui.zig");
 
@@ -16,15 +16,22 @@ const App = @This();
 
 /// Application state.
 ctx: Ctx,
-/// UI state.
+/// User interface.
 ui: Ui,
-/// An intermediary buffer used to synthesize audio.
-synth_buf: []f32,
 
-/// Piano roll state.
+/// An audio synthesizer used to play tracks. Runs in the audio thread.
+synth: synth_lib.Synth,
+/// Used for communicating from the main thread to the synth.
+synth_inbox: sync.SpscQueue(SynthMessage),
+
 piano_roll: PianoRoll = .{},
-/// Timeline state.
 timeline: Timeline = .{},
+
+/// A message that may be passed from the main thread to the synth.
+const SynthMessage = union(enum) {
+    play: synth_lib.data.Sequence,
+    stop,
+};
 
 /// Initializes the app.
 pub fn init(gpa: std.mem.Allocator, io: std.Io) !App {
@@ -34,22 +41,33 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io) !App {
     var ui: Ui = try .init(gpa, io);
     errdefer ui.deinit();
 
-    const synth_buf = try gpa.alloc(f32, 1024);
-    errdefer gpa.free(synth_buf);
+    var synth: synth_lib.Synth = try .init(gpa);
+    errdefer synth.deinit(gpa);
+
+    var synth_inbox: sync.SpscQueue(SynthMessage) = try .initCapacity(gpa, 32);
+    errdefer synth_inbox.deinit(gpa);
 
     return .{
-        .ui = ui,
         .ctx = ctx,
-        .synth_buf = synth_buf,
+        .ui = ui,
+        .synth = synth,
+        .synth_inbox = synth_inbox,
     };
 }
 
 /// Frees the app.
 pub fn deinit(self: *App) void {
-    self.ctx.gpa.free(self.synth_buf);
-    self.ctx.deinit();
+    for (self.synth_inbox.slices()) |slice|
+        for (slice) |*message|
+            switch (message.*) {
+                .play => |*sequence| sequence.deinit(self.ctx.gpa),
+                else => {},
+            };
+    self.synth_inbox.deinit(self.ctx.gpa);
+    self.synth.deinit(self.ctx.gpa);
+
     self.ui.deinit();
-    self.* = undefined;
+    self.ctx.deinit();
 }
 
 /// Updates the app's state over time.
@@ -76,18 +94,6 @@ pub fn iter(self: *App) !void {
     self.timeline.draw(&self.ui, self.ctx, timeline_rect);
 
     try self.ui.flush();
-
-    // Streams audio
-
-    // if (self.ctx.is_playing) {
-    //     std.debug.assert(core.audio.channelCount() == 1);
-    //     const buf = self.synth_buf[0..@min(core.audio.framesNeeded(), self.synth_buf.len)];
-    //     if (buf.len == 0) return;
-
-    //     @memset(buf, 0);
-    //     try self.ctx.synth.run(self.ctx.gpa, self.ctx.edit.track, core.audio.sampleRate(), buf);
-    //     _ = core.audio.push(buf.ptr, @intCast(buf.len));
-    // }
 }
 
 /// Updates the app's state in response to input.
@@ -99,12 +105,13 @@ pub fn respond(self: *App, comptime event_type: core.input.Event.Type, event: co
             core.loop.quit();
             return;
         } else if (self.ui.input.wasJustActivated(.toggle_synth)) {
-            self.ctx.is_synth_playing = !self.ctx.is_synth_playing;
-            if (self.ctx.is_synth_playing) {
+            if (self.ctx.is_synth_playing)
+                try self.synth_inbox.push(.stop)
+            else {
                 const sequence = try self.ctx.edit.compile(self.ctx.gpa);
                 try self.synth_inbox.push(.{ .play = sequence });
-            } else {
-                try self.synth_inbox.push(.stop);
+            }
+            self.ctx.is_synth_playing = !self.ctx.is_synth_playing;
         };
 
     try self.ui.respond(&self.ctx);
@@ -112,8 +119,21 @@ pub fn respond(self: *App, comptime event_type: core.input.Event.Type, event: co
 
 /// Streams audio.
 pub fn stream(self: *App, buffer: [*]f32, frame_count: u32, channel_count: u32) !void {
-    _ = self;
+    while (self.synth_inbox.pop()) |message|
+        switch (message) {
+            .play => |sequence| {
+                self.synth.sequence.deinit(self.ctx.gpa);
+                self.synth.sequence = sequence;
+                self.synth.is_paused = false;
+            },
+            .stop => {
+                self.synth.is_paused = true;
+                self.synth.reset();
+            },
+        };
+
     @memset(buffer[0 .. frame_count * channel_count], 0);
+    try self.synth.iter(self.ctx.gpa, .{ .ptr = buffer, .frame_count = frame_count, .channel_count = channel_count }, core.audio.sampleRate());
 }
 
 pub fn iterDebugUi(self: *App) !void {

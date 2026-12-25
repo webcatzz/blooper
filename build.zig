@@ -17,7 +17,7 @@ pub fn build(b: *std.Build) !void {
 
     const opts_mod = opts.createModule();
 
-    // Tracy
+    // Dependencies
 
     const ztracy = b.dependency("ztracy", .{
         .enable_ztracy = use_tracy,
@@ -27,33 +27,9 @@ pub fn build(b: *std.Build) !void {
     const ztracy_mod = ztracy.module("root");
     const ztracy_art = ztracy.artifact("tracy");
 
-    // Math module
-
-    const math_mod = b.createModule(.{
-        .root_source_file = b.path("src/math.zig"),
-    });
-
-    // Slot map module
-
-    const slot_map_mod = b.createModule(.{
-        .root_source_file = b.path("src/slot_map.zig"),
-    });
-
-    // Synth module
-
-    const synth_mod = b.addModule("synth", .{
-        .root_source_file = b.path("src/synth/root.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-
-    // ImGui dependency
-
     const imgui_dep = b.dependency("imgui", .{});
     const imgui_cfg = imgui.getConfig(false);
     const imgui_mod = imgui_dep.module(imgui_cfg.module_name);
-
-    // Sokol dependency
 
     const sokol_dep = b.dependency("sokol", .{
         .with_sokol_imgui = dev,
@@ -64,7 +40,33 @@ pub fn build(b: *std.Build) !void {
 
     const sokol_mod = sokol_dep.module("sokol");
 
-    // Shader module
+    // Utility modules
+
+    const ase_mod = b.createModule(.{
+        .root_source_file = b.path("src/ase.zig"),
+    });
+
+    const math_mod = b.createModule(.{
+        .root_source_file = b.path("src/math.zig"),
+    });
+
+    const slot_map_mod = b.createModule(.{
+        .root_source_file = b.path("src/slot_map.zig"),
+    });
+
+    const sync_mod = b.createModule(.{
+        .root_source_file = b.path("src/sync.zig"),
+    });
+
+    // Synth module
+
+    const synth_mod = b.addModule("synth", .{
+        .root_source_file = b.path("src/synth/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    // Asset modules
 
     const shd_mod = try sokol.shdc.createModule(b, "shader", sokol_mod, .{
         .shdc_dep = sokol_dep.builder.dependency("shdc", .{}),
@@ -79,15 +81,7 @@ pub fn build(b: *std.Build) !void {
         },
     });
 
-    // Ase module
-
-    const ase_mod = b.createModule(.{
-        .root_source_file = b.path("src/ase.zig"),
-    });
-
-    // Sprite module
-
-    const spr_exe = b.addExecutable(.{
+    const spr_art = b.addRunArtifact(b.addExecutable(.{
         .name = "spr",
         .root_module = b.createModule(.{
             .root_source_file = b.path("build/spr.zig"),
@@ -97,9 +91,8 @@ pub fn build(b: *std.Build) !void {
                 .{ .name = "ase", .module = ase_mod },
             },
         }),
-    });
+    }));
 
-    const spr_art = b.addRunArtifact(spr_exe);
     const spr_path = spr_art.addOutputFileArg2("res/spr.zon", .{});
     spr_art.addFileArg2(b.path("res/spr.aseprite"), .{});
 
@@ -136,6 +129,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "math", .module = math_mod },
             .{ .name = "opts", .module = opts_mod },
             .{ .name = "slot_map", .module = slot_map_mod },
+            .{ .name = "sync", .module = sync_mod },
             .{ .name = "synth", .module = synth_mod },
         },
 

@@ -320,3 +320,21 @@ pub fn redo(self: *Edit) !bool {
     self.pushUndo(try self.redo_stack.pop().swap(self));
     return true;
 }
+
+/// Compiles the track into a playable format for the synth.
+pub fn compile(self: Edit, gpa: std.mem.Allocator) !synth.data.Sequence {
+    _ = self; // TODO
+
+    var sequence: synth.data.Sequence = .empty;
+
+    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.c4 } });
+    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.c4 } });
+    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.d4 } });
+    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.d4 } });
+    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.e4 } });
+    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.e4 } });
+    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.d4 } });
+    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.d4 } });
+
+    return sequence;
+}

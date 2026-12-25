@@ -1,30 +1,40 @@
 const std = @import("std");
 
-pub const Track = struct {
-    tempo: u16 = 450,
-    sections: std.ArrayList(Section),
+/// A list of instructions.
+pub const Sequence = struct {
+    events: std.ArrayList(Event),
 
-    pub fn deinit(self: *Track, gpa: std.mem.Allocator) void {
-        for (self.sections.items) |section|
-            section.deinit(gpa);
-        self.sections.deinit(gpa);
+    pub const empty: Sequence = .{ .events = .empty };
+
+    pub fn deinit(self: *Sequence, gpa: std.mem.Allocator) void {
+        self.events.deinit(gpa);
+    }
+
+    /// Splits the event at `index` such that `instruction` occurs after `delay`
+    pub fn split(self: *Sequence, gpa: std.mem.Allocator, index: usize, delay: u32, instruction: Instruction) void {
+        std.debug.assert(index <= self.events.items.len);
+
+        const existing_delay = &self.events.items[index].delay;
+        if (index == self.events.items.len)
+            self.events.append(gpa, .{ .delay = delay, .instruction = instruction })
+        else if (delay < existing_delay) {
+            existing_delay.* -= delay;
+            self.events.insert(gpa, index, .{ .delay = delay, .instruction = instruction });
+        } else {
+            self.events.insert(gpa, index + 1, .{ .delay = delay - existing_delay.*, .instruction = instruction });
+        }
     }
 };
 
-pub const Section = struct {
-    commands: std.ArrayList(Command),
-
-    pub fn deinit(self: *Section, gpa: std.mem.Allocator) void {
-        self.commands.deinit(gpa);
-    }
+pub const Event = struct {
+    /// The duration since the last event, in ticks.
+    delay: u32,
+    instruction: Instruction,
 };
 
-pub const Command = union(enum) {
-    /// Waits for a duration in ticks.
-    wait: u32,
-
-    start_note: struct { id: Id, pitch: u7, volume: u4 },
-    end_note: Id,
+pub const Instruction = union(enum) {
+    start_note: u7,
+    end_note: u7,
 };
 
-pub const Id = enum(u16) { _ };
+pub const NoteId = enum(u8) { _ };
