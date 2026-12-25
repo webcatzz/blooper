@@ -76,6 +76,7 @@ pub fn init(gpa: std.mem.Allocator) !Synth {
 /// The synth should not be used after this function is called.
 pub fn deinit(self: *Synth, gpa: std.mem.Allocator) void {
     self.sequence.deinit(gpa);
+    self.pitches.deinit();
 }
 
 /// Iterates the synth. Unless `self.is_paused`, the synth will synthesize audio
