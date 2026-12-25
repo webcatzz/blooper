@@ -31,9 +31,14 @@ var threaded_io: std.Io.Threaded = undefined;
 /// `-Ddev=true` (default in `.debug` builds).
 var enable_debug_ui: bool = false;
 
-/// Runs the application defined by `T`.
+/// If `true`, `sokol.audio.shutdown` has been called.
 ///
-/// `T` should fulfill the following interface:
+/// This flag is checked before calling an app's `stream` callback, which Sokol
+/// may attempt to call even after its audio backend has begun to shut down.
+var was_audio_shutdown: std.atomic.Value(bool) = .init(false);
+
+/// Runs the application defined by `T`, which should fulfill the following
+/// interface:
 ///
 /// ```
 /// // Initializes the application.
@@ -44,9 +49,11 @@ var enable_debug_ui: bool = false;
 /// fn iter(*T) !void
 /// // Updates the application in response to an event.
 /// fn respond(*T, comptime event_type: input.event.Type, input.event.of(event_type)) !void
+/// // Generates audio. May be called in a separate thread.
+/// fn stream(*T, buffer: [*]f32, frame_count: u32, channel_count: u32) !void
 /// ```
 ///
-/// If compiling with `-Ddev=true` (default in `.debug` builds), `T` should also
+/// If compiling with `-Ddev` (default in `.debug` builds), `T` should also
 /// fulfill the following interface:
 ///
 /// ```
@@ -54,7 +61,7 @@ var enable_debug_ui: bool = false;
 /// fn iterDebugUi(*T) !void
 /// ```
 ///
-/// This function should not be called while another instance is still running.
+/// This function should only be called once.
 pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
     _init = init;
 
@@ -92,12 +99,6 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
             if (!sokol.gfx.isvalid())
                 std.log.scoped(.sokol).err("Failed to initialize Sokol graphics backend", .{});
 
-            // sokol.audio.setup(.{
-            //     .logger = .{ .func = sokol.log.func },
-            // });
-            // if (!sokol.audio.isvalid())
-            //     std.log.scoped(.sokol).err("Failed to initialize Sokol audio backend", .{});
-
             if (opts.dev) {
                 sokol.appimgui.setup();
                 sokol.gfximgui.setup(.{});
@@ -105,6 +106,13 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
                     .logger = .{ .func = sokol.log.func },
                 });
             }
+
+            sokol.audio.setup(.{
+                .stream_cb = sokolStream,
+                .logger = .{ .func = sokol.log.func },
+            });
+            if (!sokol.audio.isvalid())
+                std.log.scoped(.sokol).err("Failed to initialize Sokol audio backend", .{});
 
             // Initializes app
 
@@ -114,23 +122,31 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
                 sokol.app.quit();
                 return;
             };
+
+            std.log.debug("Initialized", .{});
         }
 
         fn sokolCleanup() callconv(.c) void {
+            std.log.debug("Deinitializing...", .{});
+
+            was_audio_shutdown.store(true, .release);
+            sokol.audio.shutdown();
+
             state.deinit();
 
             if (opts.dev) {
-                sokol.imgui.shutdown();
                 sokol.gfximgui.shutdown();
                 sokol.appimgui.shutdown();
+                sokol.imgui.shutdown();
             }
 
-            // sokol.audio.shutdown();
             sokol.gfx.shutdown();
 
             threaded_io.deinit();
             if (use_safe_allocator)
                 _ = safe_allocator.deinit();
+
+            std.log.debug("Successfully deinitialized", .{});
         }
 
         fn sokolFrame() callconv(.c) void {
@@ -164,7 +180,6 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
                 if (@errorReturnTrace()) |trace|
                     std.debug.dumpErrorReturnTrace(trace);
                 sokol.app.quit();
-                return;
             };
         }
 
@@ -227,7 +242,16 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
                 if (@errorReturnTrace()) |trace|
                     std.debug.dumpErrorReturnTrace(trace);
                 sokol.app.quit();
-                return;
+            };
+        }
+
+        fn sokolStream(buffer: [*c]f32, frame_count: i32, channel_count: i32) callconv(.c) void {
+            if (was_audio_shutdown.load(.acquire)) return;
+
+            state.stream(buffer, @intCast(frame_count), @intCast(channel_count)) catch {
+                if (@errorReturnTrace()) |trace|
+                    std.debug.dumpErrorReturnTrace(trace);
+                sokol.app.quit();
             };
         }
     };

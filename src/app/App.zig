@@ -98,9 +98,22 @@ pub fn respond(self: *App, comptime event_type: core.input.Event.Type, event: co
         if (self.ui.input.wasJustActivated(.quit)) {
             core.loop.quit();
             return;
+        } else if (self.ui.input.wasJustActivated(.toggle_synth)) {
+            self.ctx.is_synth_playing = !self.ctx.is_synth_playing;
+            if (self.ctx.is_synth_playing) {
+                const sequence = try self.ctx.edit.compile(self.ctx.gpa);
+                try self.synth_inbox.push(.{ .play = sequence });
+            } else {
+                try self.synth_inbox.push(.stop);
         };
 
     try self.ui.respond(&self.ctx);
+}
+
+/// Streams audio.
+pub fn stream(self: *App, buffer: [*]f32, frame_count: u32, channel_count: u32) !void {
+    _ = self;
+    @memset(buffer[0 .. frame_count * channel_count], 0);
 }
 
 pub fn iterDebugUi(self: *App) !void {
