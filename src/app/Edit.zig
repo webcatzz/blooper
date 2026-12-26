@@ -36,14 +36,14 @@ pub const Channel = struct {
     /// Inserts a section, maintaining the sortedness of the list. Returns its
     /// new index, or `error.IndexOverflow` if no more valid indices exist.
     pub fn insertSection(self: *Channel, gpa: std.mem.Allocator, section: Section) !u16 {
-        const index = std.sort.partitionPoint(Section, self.sections.items, section.first_tick, struct {
-            fn predicate(first_tick: u64, other_section: Section) bool {
-                return first_tick > other_section.first_tick;
-            }
-        }.predicate);
-
-        if (index >= std.math.maxInt(u16))
+        if (self.sections.items.len >= std.math.maxInt(u16))
             return error.IndexOverflow;
+
+        const index = std.sort.partitionPoint(Section, self.sections.items, section.first_tick, struct {
+            fn doesSectionStartBefore(tick: u64, other_section: Section) bool {
+                return other_section.first_tick < tick;
+            }
+        }.doesSectionStartBefore);
 
         try self.sections.insert(gpa, index, section);
         return @intCast(index);
@@ -52,10 +52,10 @@ pub const Channel = struct {
     /// Returns the index of the first section intersecting the given tick.
     pub fn partition(self: Channel, tick: u64) u16 {
         return @intCast(std.sort.partitionPoint(Section, self.sections.items, tick, struct {
-            fn predicate(partition_tick: u64, sect: Section) bool {
-                return sect.last_tick < partition_tick;
+            fn doesSectionEndBefore(end_tick: u64, sect: Section) bool {
+                return sect.last_tick < end_tick;
             }
-        }.predicate));
+        }.doesSectionEndBefore));
     }
 };
 
@@ -97,14 +97,14 @@ pub const Pattern = struct {
     /// Inserts a note, maintaining the sortedness of the list. Returns its new
     /// index, or `error.IndexOverflow` if no more valid indices exist.
     pub fn insertNote(self: *Pattern, gpa: std.mem.Allocator, note: Note) !u16 {
-        const index = std.sort.partitionPoint(Note, self.notes.items, note.first_tick, struct {
-            fn predicate(first_tick: u16, other_note: Note) bool {
-                return first_tick > other_note.first_tick;
-            }
-        }.predicate);
-
-        if (index >= std.math.maxInt(u16))
+        if (self.notes.items.len >= std.math.maxInt(u16))
             return error.IndexOverflow;
+
+        const index = std.sort.partitionPoint(Note, self.notes.items, note.first_tick, struct {
+            fn doesNoteStartBefore(tick: u16, other_note: Note) bool {
+                return other_note.first_tick < tick;
+            }
+        }.doesNoteStartBefore);
 
         try self.notes.insert(gpa, index, note);
         return @intCast(index);
@@ -113,10 +113,10 @@ pub const Pattern = struct {
     /// Returns the index of the first note intersecting the given tick.
     pub fn partition(self: Pattern, tick: u64) u16 {
         return @intCast(std.sort.partitionPoint(Note, self.notes.items, tick, struct {
-            fn predicate(partition_tick: u64, note: Note) bool {
-                return note.last_tick < partition_tick;
+            fn doesNoteEndBefore(end_tick: u64, note: Note) bool {
+                return note.last_tick < end_tick;
             }
-        }.predicate));
+        }.doesNoteEndBefore));
     }
 
     /// Returns a slice containing all notes intersecting the range between
@@ -156,10 +156,8 @@ pub const Change = union(enum) {
 
     /// Inserts an empty channel at `chan_i`.
     fn insertChannel(edit: *Edit, chan_i: u16, chan: Channel) !void {
-        if (edit.channels.items.len >= std.math.maxInt(u16) - 1) {
-            @branchHint(.cold);
+        if (edit.channels.items.len >= std.math.maxInt(u16))
             return error.IndexOverflow;
-        }
 
         try edit.channels.insert(edit.gpa, chan_i, chan);
     }
@@ -323,18 +321,32 @@ pub fn redo(self: *Edit) !bool {
 
 /// Compiles the track into a playable format for the synth.
 pub fn compile(self: Edit, gpa: std.mem.Allocator) !synth.data.Sequence {
-    _ = self; // TODO
-
     var sequence: synth.data.Sequence = .empty;
+    errdefer sequence.deinit(gpa);
 
-    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.c4 } });
-    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.c4 } });
-    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.d4 } });
-    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.d4 } });
-    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.e4 } });
-    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.e4 } });
-    try sequence.events.append(gpa, .{ .delay = 0, .instruction = .{ .start_note = synth.pitch.d4 } });
-    try sequence.events.append(gpa, .{ .delay = 100, .instruction = .{ .end_note = synth.pitch.d4 } });
+    for (self.channels.items) |channel|
+        switch (channel.type) {
+            .melody => for (channel.sections.items) |section| {
+                const pattern = self.patterns.get(section.data.pattern_id);
+
+                var min_index: usize = 0;
+                for (pattern.notes.items) |note| {
+                    const first_tick = note.first_tick + section.first_tick;
+                    const note_start_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items[min_index..], first_tick, isEventBefore);
+                    try sequence.events.insert(gpa, note_start_index, .{ .tick = first_tick, .instruction = .{ .start_note = note.pitch } });
+
+                    const last_tick = note.last_tick + section.first_tick;
+                    const note_end_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items[min_index..], last_tick, isEventBefore);
+                    try sequence.events.insert(gpa, note_end_index, .{ .tick = last_tick, .instruction = .{ .end_note = note.pitch } });
+
+                    min_index = note_start_index;
+                }
+            },
+        };
 
     return sequence;
+}
+
+fn isEventBefore(tick: u64, event: synth.data.Event) bool {
+    return event.tick < tick;
 }

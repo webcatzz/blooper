@@ -11,8 +11,8 @@ const Synth = @This();
 sequence: data.Sequence = .empty,
 /// The synth's current index into `sequence`.
 index: usize = 0,
-/// The number of ticks left until the next instruction is run.
-ticks_left_in_delay: u32 = 0,
+/// The synth's current tick.
+tick: u64 = 0,
 /// The number of frames left in the current tick.
 frames_left_in_tick: u32 = 0,
 /// The number of sequential frames synthesized since the last seek operation.
@@ -86,7 +86,8 @@ pub fn iter(self: *Synth, gpa: std.mem.Allocator, output: AudioBuffer, frame_rat
 
     // Generates audio
 
-    if (self.is_paused) return;
+    if (self.is_paused or self.sequence.events.items.len == 0)
+        return;
 
     var frame_index: u32 = 0;
     while (frame_index < output.frame_count) : (frame_index += 1) {
@@ -109,7 +110,7 @@ pub fn iter(self: *Synth, gpa: std.mem.Allocator, output: AudioBuffer, frame_rat
 
 /// Advances the synth forward by a tick.
 fn advance(self: *Synth, frame_rate: u32) !void {
-    self.ticks_left_in_delay -|= 1;
+    self.tick +%= 1;
     try self.update(frame_rate);
 }
 
@@ -117,10 +118,11 @@ fn advance(self: *Synth, frame_rate: u32) !void {
 fn update(self: *Synth, frame_rate: u32) !void {
     self.frames_left_in_tick = frame_rate / tempo;
 
-    if (self.ticks_left_in_delay == 0) {
-        try self.run(self.sequence.events.items[self.index].instruction);
+    var event = self.sequence.events.items[self.index];
+    while (self.tick == event.tick) {
+        try self.run(event.instruction);
         self.index = (self.index + 1) % self.sequence.events.items.len;
-        self.ticks_left_in_delay = self.sequence.events.items[self.index].delay;
+        event = self.sequence.events.items[self.index];
     }
 }
 
@@ -150,7 +152,7 @@ fn run(self: *Synth, instruction: data.Instruction) !void {
 /// Resets the synth to its initial state.
 pub fn reset(self: *Synth) void {
     self.index = 0;
-    self.ticks_left_in_delay = 0;
+    self.tick = 0;
     self.frames_left_in_tick = 0;
     self.frames_synthesized = 0;
     self.pitches.clearRetainingCapacity();

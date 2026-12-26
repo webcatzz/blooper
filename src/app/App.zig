@@ -122,13 +122,16 @@ pub fn stream(self: *App, buffer: [*]f32, frame_count: u32, channel_count: u32) 
     while (self.synth_inbox.pop()) |message|
         switch (message) {
             .play => |sequence| {
+                std.log.scoped(.synth).debug("Playing sequence (len {})...", .{sequence.events.items.len});
                 self.synth.sequence.deinit(self.ctx.gpa);
                 self.synth.sequence = sequence;
                 self.synth.is_paused = false;
+                self.synth.reset();
             },
             .stop => {
                 self.synth.is_paused = true;
                 self.synth.reset();
+                std.log.scoped(.synth).debug("Stopped", .{});
             },
         };
 

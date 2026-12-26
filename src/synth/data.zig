@@ -27,8 +27,7 @@ pub const Sequence = struct {
 };
 
 pub const Event = struct {
-    /// The duration since the last event, in ticks.
-    delay: u32,
+    tick: u64,
     instruction: Instruction,
 };
 
