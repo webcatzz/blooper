@@ -14,8 +14,8 @@
             .hash = "sokol-0.1.0-pb1HK1M3QwA73HgtjAKG63O2BUDw6kOVGtGSlH8VciuR",
         },
         .ztracy = .{
-            .url = "git+https://github.com/zig-gamedev/ztracy#5c80d9903678e3df6008113f3fdbcdbac5aeabee",
-            .hash = "ztracy-0.14.0-dev-zHJSq9z8HABbd1ox7CLCQ3TnAI732qPPAjkY1PyaMibf",
+            .url = "git+https://github.com/webcatzz/ztracy#65b9cf6a9b475d02b05e4b2bdbc6b90b160f9fff",
+            .hash = "ztracy-0.14.0-dev-zHJSq-T8HAD-wt84QMDHiVcZHbZ_lkKKX9l1o5W4JYSm",
         },
     },
 
