@@ -329,17 +329,14 @@ pub fn compile(self: Edit, gpa: std.mem.Allocator) !synth.data.Sequence {
             .melody => for (channel.sections.items) |section| {
                 const pattern = self.patterns.get(section.data.pattern_id);
 
-                var min_index: usize = 0;
                 for (pattern.notes.items) |note| {
                     const first_tick = note.first_tick + section.first_tick;
-                    const note_start_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items[min_index..], first_tick, isEventBefore);
+                    const note_start_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items, first_tick, isEventBefore);
                     try sequence.events.insert(gpa, note_start_index, .{ .tick = first_tick, .instruction = .{ .start_note = note.pitch } });
 
                     const last_tick = note.last_tick + section.first_tick;
-                    const note_end_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items[min_index..], last_tick, isEventBefore);
+                    const note_end_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items, last_tick, isEventBefore);
                     try sequence.events.insert(gpa, note_end_index, .{ .tick = last_tick, .instruction = .{ .end_note = note.pitch } });
-
-                    min_index = note_start_index;
                 }
             },
         };
