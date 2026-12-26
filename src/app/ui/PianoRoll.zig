@@ -108,14 +108,24 @@ pub fn draw(self: *const PianoRoll, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) voi
 fn drawPianoKeyboard(ui: *Ui, x: i32, y: i32, height: i32, y_scroll: i32) void {
     ui.clip(.{ .x = x, .y = y, .w = piano_keyboard_width, .h = height });
 
-    var i: i32 = 0;
-    const max_i = @divCeil(height, pitch_height);
-    while (i < max_i) : (i += 1)
-        ui.queue.drawSprite(switch (@mod(i, 12)) {
-            1, 3, 6, 8, 10 => .piano_key_black,
-            else => .piano_key_white,
-        }, .{ .x = x, .y = y + i * pitch_height });
-    _ = y_scroll;
+    const high_pitch = pitchFromHeight(y_scroll);
+    const key_count = @min(@as(u8, @intCast(@divTrunc(height, pitch_height))), high_pitch);
+    var key_index: u8 = 0;
+    while (key_index <= key_count) : (key_index += 1) {
+        const key_y = y + key_index * pitch_height - @mod(y_scroll, pitch_height);
+        const pitch = high_pitch - key_index;
+
+        ui.queue.drawSprite(switch (synth.pitch.color(pitch)) {
+            .black => .piano_key_black,
+            .white => .piano_key_white,
+        }, .{ .x = x, .y = key_y });
+
+        if (synth.pitch.class(pitch) == .c) {
+            var pitch_name_buf: [4]u8 = undefined;
+            const pitch_name = synth.pitch.name(pitch, &pitch_name_buf);
+            ui.queue.drawText(pitch_name, .{ .x = x, .y = key_y });
+        }
+    }
 
     ui.unclip();
 }
