@@ -43,6 +43,8 @@ pub const Queue = struct {
     gpu_color_buffer_view: sokol.gfx.View,
     gpu_pipeline: sokol.gfx.Pipeline,
 
+    /// If `true`, the queue has encountered an error and will return it on the
+    /// next call to `flush`.
     failed: bool = false,
 
     /// A rendering operation.
