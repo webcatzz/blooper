@@ -34,14 +34,16 @@ pub const Queue = struct {
     command_buffer: std.ArrayList(Command) = .empty,
     vertex_buffer: std.ArrayList(Vertex) = .empty,
     gpa: std.mem.Allocator,
-    _gpu_vertex_buffer: sokol.gfx.Buffer,
-    _gpu_image: sokol.gfx.Image,
-    _gpu_view: sokol.gfx.View,
-    _gpu_sampler: sokol.gfx.Sampler,
-    _gpu_color_buffer: sokol.gfx.Buffer,
-    _gpu_color_buffer_view: sokol.gfx.View,
-    _gpu_pipeline: sokol.gfx.Pipeline,
-    _failed: bool = false,
+
+    gpu_vertex_buffer: sokol.gfx.Buffer,
+    gpu_image: sokol.gfx.Image,
+    gpu_view: sokol.gfx.View,
+    gpu_sampler: sokol.gfx.Sampler,
+    gpu_color_buffer: sokol.gfx.Buffer,
+    gpu_color_buffer_view: sokol.gfx.View,
+    gpu_pipeline: sokol.gfx.Pipeline,
+
+    failed: bool = false,
 
     /// A rendering operation.
     const Command = union(enum) {
@@ -125,13 +127,13 @@ pub const Queue = struct {
 
         return .{
             .gpa = gpa,
-            ._gpu_vertex_buffer = vtx_buf,
-            ._gpu_image = spritesheet.image,
-            ._gpu_view = view,
-            ._gpu_sampler = sampler,
-            ._gpu_color_buffer = spritesheet.color_buffer,
-            ._gpu_color_buffer_view = color_buffer_view,
-            ._gpu_pipeline = pipeline,
+            .gpu_vertex_buffer = vtx_buf,
+            .gpu_image = spritesheet.image,
+            .gpu_view = view,
+            .gpu_sampler = sampler,
+            .gpu_color_buffer = spritesheet.color_buffer,
+            .gpu_color_buffer_view = color_buffer_view,
+            .gpu_pipeline = pipeline,
         };
     }
 
@@ -141,13 +143,13 @@ pub const Queue = struct {
     pub fn deinit(self: *Queue) void {
         self.command_buffer.deinit(self.gpa);
         self.vertex_buffer.deinit(self.gpa);
-        sokol.gfx.destroyBuffer(self._gpu_vertex_buffer);
-        sokol.gfx.destroyImage(self._gpu_image);
-        sokol.gfx.destroyView(self._gpu_view);
-        sokol.gfx.destroySampler(self._gpu_sampler);
-        sokol.gfx.destroyBuffer(self._gpu_color_buffer);
-        sokol.gfx.destroyView(self._gpu_color_buffer_view);
-        sokol.gfx.destroyPipeline(self._gpu_pipeline);
+        sokol.gfx.destroyBuffer(self.gpu_vertex_buffer);
+        sokol.gfx.destroyImage(self.gpu_image);
+        sokol.gfx.destroyView(self.gpu_view);
+        sokol.gfx.destroySampler(self.gpu_sampler);
+        sokol.gfx.destroyBuffer(self.gpu_color_buffer);
+        sokol.gfx.destroyView(self.gpu_color_buffer_view);
+        sokol.gfx.destroyPipeline(self.gpu_pipeline);
     }
 
     /// Queues the given vertices to be drawn.
@@ -163,8 +165,8 @@ pub const Queue = struct {
                 .usage = .{ .vertex_buffer = true, .write_transient = true },
                 .size = self.vertex_buffer.capacity * @sizeOf(Vertex),
             });
-            sokol.gfx.destroyBuffer(self._gpu_vertex_buffer);
-            self._gpu_vertex_buffer = gpu_vtx_buf;
+            sokol.gfx.destroyBuffer(self.gpu_vertex_buffer);
+            self.gpu_vertex_buffer = gpu_vtx_buf;
         }
         self.vertex_buffer.appendSliceAssumeCapacity(vertices);
 
@@ -351,14 +353,14 @@ pub const Queue = struct {
     /// Records an error.
     fn fail(self: *Queue) void {
         @branchHint(.cold);
-        self._failed = true;
+        self.failed = true;
     }
 
     /// Submits all queued operations to be rendered and clears the queue.
     pub fn flush(self: *Queue) !void {
-        if (self._failed) {
+        if (self.failed) {
             @branchHint(.cold);
-            self._failed = false;
+            self.failed = false;
             return error.OutOfMemory; // OOM is the only cause of `self._failed = true`
         }
 
@@ -368,7 +370,7 @@ pub const Queue = struct {
                     .ptr = self.vertex_buffer.items.ptr,
                     .size = self.vertex_buffer.items.len * @sizeOf(Vertex),
                 } },
-                .dst = .{ .buffer = self._gpu_vertex_buffer },
+                .dst = .{ .buffer = self.gpu_vertex_buffer },
             })
         else {
             @branchHint(.cold);
@@ -384,13 +386,13 @@ pub const Queue = struct {
             },
         });
 
-        sokol.gfx.applyPipeline(self._gpu_pipeline);
+        sokol.gfx.applyPipeline(self.gpu_pipeline);
 
         var bindings: sokol.gfx.Bindings = .{};
-        bindings.vertex_buffers[0] = self._gpu_vertex_buffer;
-        bindings.views[shd.VIEW_tex] = self._gpu_view;
-        bindings.samplers[shd.SMP_smp] = self._gpu_sampler;
-        bindings.views[shd.VIEW_color_buffer] = self._gpu_color_buffer_view;
+        bindings.vertex_buffers[0] = self.gpu_vertex_buffer;
+        bindings.views[shd.VIEW_tex] = self.gpu_view;
+        bindings.samplers[shd.SMP_smp] = self.gpu_sampler;
+        bindings.views[shd.VIEW_color_buffer] = self.gpu_color_buffer_view;
         sokol.gfx.applyBindings(bindings);
 
         const default_palette = comptime init: {

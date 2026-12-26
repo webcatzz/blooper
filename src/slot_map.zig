@@ -5,11 +5,13 @@ const Index = u16;
 /// An unsigned integer type used to represent a generation.
 const GenerationIndex = u16;
 
-/// Represents an item in a slotmap.
+/// A stable, versioned key for an item in a slot map.
 pub const Id = packed struct {
-    _index: Index,
-    /// The generation counter. Should always be odd.
-    _gen: GenerationIndex,
+    /// An index into the slot map's buffer.
+    index: Index,
+    /// The generation counter. Should be odd, and should match the generation
+    /// of the ID's corresponding slot.
+    gen: GenerationIndex,
 };
 
 /// The same allocator should be used throughout the map's lifetime.
@@ -59,7 +61,7 @@ pub fn SlotMap(T: type) type {
                 @memset(self.slots[index..], .{ .gen = 0 });
 
                 self.slots[index].gen = 1;
-                return .{ ._index = @intCast(index), ._gen = 1 };
+                return .{ .index = @intCast(index), .gen = 1 };
             };
         }
 
@@ -70,7 +72,7 @@ pub fn SlotMap(T: type) type {
             for (self.slots[0..@min(self.slots.len, std.math.maxInt(Index))], 0..) |*slot, i|
                 if (slot.state() == .free) {
                     slot.gen += 1;
-                    return .{ ._index = @intCast(i), ._gen = slot.gen };
+                    return .{ .index = @intCast(i), .gen = slot.gen };
                 };
             return error.OutOfMemory;
         }
@@ -87,7 +89,7 @@ pub fn SlotMap(T: type) type {
         /// Allocates additional memory if necessary.
         pub fn insert(self: *@This(), gpa: std.mem.Allocator, item: T) !Id {
             const id = try self.reserve(gpa);
-            self.slots[id._index].value = item;
+            self.slots[id.index].value = item;
             return id;
         }
 
@@ -96,7 +98,7 @@ pub fn SlotMap(T: type) type {
         /// Returns `error.OutOfMemory` if all slots are exhausted.
         pub fn insertBounded(self: *@This(), item: T) !Id {
             const id = try self.reserveBounded();
-            self.slots[id._index].value = item;
+            self.slots[id.index].value = item;
             return id;
         }
 
@@ -105,7 +107,7 @@ pub fn SlotMap(T: type) type {
         /// Asserts that the map has capacity for one additional item.
         pub fn insertAssumeCapacity(self: *@This(), item: T) !Id {
             const id = try self.reserveAssumeCapacity();
-            self.slots[id._index].value = item;
+            self.slots[id.index].value = item;
             return id;
         }
 
@@ -113,9 +115,9 @@ pub fn SlotMap(T: type) type {
         ///
         /// Asserts that the ID is valid.
         pub fn remove(self: *@This(), id: Id) T {
-            const slot = &self.slots[id._index];
+            const slot = &self.slots[id.index];
             std.debug.assert(slot.state() == .occupied);
-            std.debug.assert(id._gen == slot.gen);
+            std.debug.assert(id.gen == slot.gen);
             slot.gen += 1;
             return slot.value;
         }
@@ -124,9 +126,9 @@ pub fn SlotMap(T: type) type {
         ///
         /// Asserts that the ID is valid.
         pub fn get(self: @This(), id: Id) T {
-            const slot = self.slots[id._index];
+            const slot = self.slots[id.index];
             std.debug.assert(slot.state() == .occupied);
-            std.debug.assert(id._gen == slot.gen);
+            std.debug.assert(id.gen == slot.gen);
             return slot.value;
         }
 
@@ -134,9 +136,9 @@ pub fn SlotMap(T: type) type {
         ///
         /// Asserts that the ID is valid.
         pub fn ptr(self: *@This(), id: Id) *T {
-            const slot = &self.slots[id._index];
+            const slot = &self.slots[id.index];
             std.debug.assert(slot.state() == .occupied);
-            std.debug.assert(id._gen == slot.gen);
+            std.debug.assert(id.gen == slot.gen);
             return &slot.value;
         }
 
@@ -144,9 +146,9 @@ pub fn SlotMap(T: type) type {
         ///
         /// Asserts that the ID is valid.
         pub fn constPtr(self: @This(), id: Id) *const T {
-            const slot = &self.slots[id._index];
+            const slot = &self.slots[id.index];
             std.debug.assert(slot.state() == .occupied);
-            std.debug.assert(id._gen == slot.gen);
+            std.debug.assert(id.gen == slot.gen);
             return &slot.value;
         }
 

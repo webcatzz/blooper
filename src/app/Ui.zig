@@ -31,7 +31,7 @@ input: action.State = .{},
 
 /// If `true`, the system has encountered an error and will return an error on
 /// the next call to `flush` or `respond`.
-_failed: bool = false,
+failed: bool = false,
 
 /// If `true`, input regions should be outlined.
 draw_flags: bool = false,
@@ -185,14 +185,14 @@ pub fn unclip(ui: *Ui) void {
 /// Records an error.
 fn fail(ui: *Ui) void {
     @branchHint(.cold);
-    ui._failed = true;
+    ui.failed = true;
 }
 
 /// Returns an error if the UI has failed.
 fn reportIfFailed(ui: *Ui) !void {
-    if (ui._failed) {
+    if (ui.failed) {
         @branchHint(.cold);
-        ui._failed = false;
+        ui.failed = false;
         return error.OutOfMemory; // OOM is the only cause of `ui._failed = true`
     }
 }

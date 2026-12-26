@@ -19,7 +19,7 @@ const use_safe_allocator = !is_wasm and switch (builtin.optimize) {
 };
 
 /// Initialization parameters passed to the program.
-var _init: std.process.Init.Minimal = undefined;
+var global_init: std.process.Init.Minimal = undefined;
 /// The allocator implementation passed to apps during initialization if
 /// `use_safe_allocator` is `true`.
 var safe_allocator: std.heap.SafeAllocator = undefined;
@@ -63,7 +63,7 @@ var was_audio_shutdown: std.atomic.Value(bool) = .init(false);
 ///
 /// This function should only be called once.
 pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
-    _init = init;
+    global_init = init;
 
     const impl = struct {
         var state: T = undefined;
@@ -86,8 +86,8 @@ pub fn run(comptime T: type, init: std.process.Init.Minimal) void {
             // Initializes IO
 
             threaded_io = .init(gpa, .{
-                .argv0 = .init(.{ .vector = _init.args.vector }),
-                .environ = .{ .block = _init.environ.block },
+                .argv0 = .init(.{ .vector = global_init.args.vector }),
+                .environ = .{ .block = global_init.environ.block },
             });
 
             // Initializes Sokol
