@@ -61,7 +61,7 @@ pub fn build(b: *std.Build) !void {
     // Synth module
 
     const synth_mod = b.addModule("synth", .{
-        .root_source_file = b.path("src/synth/root.zig"),
+        .root_source_file = b.path("src/synth/Synth.zig"),
         .target = target,
         .optimize = optimize,
     });
@@ -130,7 +130,7 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "opts", .module = opts_mod },
             .{ .name = "slot_map", .module = slot_map_mod },
             .{ .name = "sync", .module = sync_mod },
-            .{ .name = "synth", .module = synth_mod },
+            .{ .name = "Synth", .module = synth_mod },
         },
 
         .strip = if (use_tracy) false else null,

@@ -2,11 +2,11 @@
 
 const slot_map = @import("slot_map");
 const std = @import("std");
-const synth = @import("synth");
+const Synth = @import("Synth");
 
 const Edit = @This();
 
-tempo: u16 = 450,
+tempo: u16 = 150,
 channels: std.ArrayList(Channel) = .empty,
 patterns: slot_map.SlotMap(Pattern) = .empty,
 
@@ -320,8 +320,8 @@ pub fn redo(self: *Edit) !bool {
 }
 
 /// Compiles the track into a playable format for the synth.
-pub fn compile(self: Edit, gpa: std.mem.Allocator) !synth.data.Sequence {
-    var sequence: synth.data.Sequence = .empty;
+pub fn compile(self: Edit, gpa: std.mem.Allocator) !Synth.Track {
+    var sequence: Synth.Track.Sequence = .empty;
     errdefer sequence.deinit(gpa);
 
     for (self.channels.items) |channel|
@@ -331,19 +331,22 @@ pub fn compile(self: Edit, gpa: std.mem.Allocator) !synth.data.Sequence {
 
                 for (pattern.notes.items) |note| {
                     const first_tick = note.first_tick + section.first_tick;
-                    const note_start_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items, first_tick, isEventBefore);
+                    const note_start_index = std.sort.partitionPoint(Synth.Track.Event, sequence.events.items, first_tick, isEventBefore);
                     try sequence.events.insert(gpa, note_start_index, .{ .tick = first_tick, .instruction = .{ .start_note = note.pitch } });
 
                     const last_tick = note.last_tick + section.first_tick;
-                    const note_end_index = std.sort.partitionPoint(synth.data.Event, sequence.events.items, last_tick, isEventBefore);
+                    const note_end_index = std.sort.partitionPoint(Synth.Track.Event, sequence.events.items, last_tick, isEventBefore);
                     try sequence.events.insert(gpa, note_end_index, .{ .tick = last_tick, .instruction = .{ .end_note = note.pitch } });
                 }
             },
         };
 
-    return sequence;
+    return .{
+        .tempo = self.tempo,
+        .sequence = sequence,
+    };
 }
 
-fn isEventBefore(tick: u64, event: synth.data.Event) bool {
+fn isEventBefore(tick: u64, event: Synth.Track.Event) bool {
     return event.tick < tick;
 }

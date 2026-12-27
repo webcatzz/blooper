@@ -7,12 +7,12 @@ const Edit = @import("../Edit.zig");
 const math = @import("math");
 const slot_map = @import("slot_map");
 const std = @import("std");
-const synth = @import("synth");
+const Synth = @import("Synth");
 const Ui = @import("../Ui.zig");
 
 const PianoRoll = @This();
 
-scroll: math.Vec2(f32) = .{ .y = (synth.pitch.c4 - min_pitch) * pitch_height },
+scroll: math.Vec2(f32) = .{ .y = (Synth.pitch.c4 - min_pitch) * pitch_height },
 selection: Selection = .none,
 pattern_id: ?Edit.Pattern.Id = null,
 
@@ -115,14 +115,14 @@ fn drawPianoKeyboard(ui: *Ui, x: i32, y: i32, height: i32, y_scroll: i32) void {
         const key_y = y + key_index * pitch_height - @mod(y_scroll, pitch_height);
         const pitch = high_pitch - key_index;
 
-        ui.queue.drawSprite(switch (synth.pitch.color(pitch)) {
+        ui.queue.drawSprite(switch (Synth.pitch.color(pitch)) {
             .black => .piano_key_black,
             .white => .piano_key_white,
         }, .{ .x = x, .y = key_y });
 
-        if (synth.pitch.class(pitch) == .c) {
+        if (Synth.pitch.class(pitch) == .c) {
             var pitch_name_buf: [4]u8 = undefined;
-            const pitch_name = synth.pitch.name(pitch, &pitch_name_buf);
+            const pitch_name = Synth.pitch.name(pitch, &pitch_name_buf);
             ui.queue.drawText(pitch_name, .{ .x = x, .y = key_y });
         }
     }
@@ -222,7 +222,7 @@ fn respondBody(self: *PianoRoll, input: action.State, ctx: *Ctx, rect: math.Rect
 }
 
 /// Returns the full width of a piano roll displaying the given pattern.
-fn fullW(pattern: synth.Track.Pattern) i32 {
+fn fullW(pattern: Synth.Track.Pattern) i32 {
     var last_tick: u64 = 0;
     for (pattern.notes) |note|
         last_tick = @max(last_tick, note.last_tick);

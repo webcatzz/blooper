@@ -8,7 +8,7 @@ const math = @import("math");
 const PianoRoll = @import("ui/PianoRoll.zig");
 const std = @import("std");
 const sync = @import("sync");
-const synth_lib = @import("synth");
+const Synth = @import("Synth");
 const Timeline = @import("ui/Timeline.zig");
 const Ui = @import("Ui.zig");
 
@@ -20,7 +20,7 @@ ctx: Ctx,
 ui: Ui,
 
 /// An audio synthesizer used to play tracks. Runs in the audio thread.
-synth: synth_lib.Synth,
+synth: Synth,
 /// Used for communicating from the main thread to the synth.
 synth_inbox: sync.SpscQueue(SynthMessage),
 
@@ -29,7 +29,7 @@ timeline: Timeline = .{},
 
 /// A message that may be passed from the main thread to the synth.
 const SynthMessage = union(enum) {
-    play: synth_lib.data.Sequence,
+    play: Synth.Track,
     stop,
 };
 
@@ -41,7 +41,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io) !App {
     var ui: Ui = try .init(gpa, io);
     errdefer ui.deinit();
 
-    var synth: synth_lib.Synth = try .init(gpa);
+    var synth: Synth = try .init(gpa);
     errdefer synth.deinit(gpa);
 
     var synth_inbox: sync.SpscQueue(SynthMessage) = try .initCapacity(gpa, 32);
@@ -121,9 +121,9 @@ pub fn respond(self: *App, comptime event_type: core.input.Event.Type, event: co
 pub fn stream(self: *App, buffer: [*]f32, frame_count: u32, channel_count: u32) !void {
     while (self.synth_inbox.pop()) |message|
         switch (message) {
-            .play => |sequence| {
-                self.synth.sequence.deinit(self.ctx.gpa);
-                self.synth.sequence = sequence;
+            .play => |track| {
+                self.synth.track.deinit(self.ctx.gpa);
+                self.synth.track = track;
                 self.synth.is_paused = false;
                 self.synth.reset();
             },

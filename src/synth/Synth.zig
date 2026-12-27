@@ -1,15 +1,18 @@
 //! Synthesizes audio.
 
+pub const Track = @import("Track.zig");
+pub const pitch = @import("pitch.zig");
+
 const chip = @import("chip.zig");
-const data = @import("data.zig");
 const pitch_util = @import("pitch.zig");
 const std = @import("std");
 const sync = @import("sync");
 
 const Synth = @This();
 
-sequence: data.Sequence = .empty,
-/// The synth's current index into `sequence`.
+track: Track = .empty,
+
+/// The synth's current index into `track.sequence`.
 index: usize = 0,
 /// The synth's current tick.
 tick: u64 = 0,
@@ -21,9 +24,6 @@ frames_synthesized: u32 = 0,
 is_paused: bool = true,
 
 pitches: std.AutoHashMap(u7, void),
-
-/// The speed at which audio is synthesized, in ticks-per-second.
-const tempo = 450;
 
 /// An audio buffer.
 pub const AudioBuffer = struct {
@@ -75,7 +75,7 @@ pub fn init(gpa: std.mem.Allocator) !Synth {
 ///
 /// The synth should not be used after this function is called.
 pub fn deinit(self: *Synth, gpa: std.mem.Allocator) void {
-    self.sequence.deinit(gpa);
+    self.track.deinit(gpa);
     self.pitches.deinit();
 }
 
@@ -86,7 +86,7 @@ pub fn iter(self: *Synth, gpa: std.mem.Allocator, output: AudioBuffer, frame_rat
 
     // Generates audio
 
-    if (self.is_paused or self.sequence.events.items.len == 0)
+    if (self.is_paused or self.track.sequence.events.items.len == 0)
         return;
 
     var frame_index: u32 = 0;
@@ -116,13 +116,13 @@ fn advance(self: *Synth, frame_rate: u32) !void {
 
 /// Updates the synth's state, running the next instruction if necessary.
 fn update(self: *Synth, frame_rate: u32) !void {
-    self.frames_left_in_tick = frame_rate / tempo;
+    self.frames_left_in_tick = frame_rate / self.track.tempo;
 
-    var event = self.sequence.events.items[self.index];
+    var event = self.track.sequence.events.items[self.index];
     while (self.tick == event.tick) {
         try self.run(event.instruction);
-        self.index = (self.index + 1) % self.sequence.events.items.len;
-        event = self.sequence.events.items[self.index];
+        self.index = (self.index + 1) % self.track.sequence.events.items.len;
+        event = self.track.sequence.events.items[self.index];
     }
 }
 
@@ -130,10 +130,10 @@ fn update(self: *Synth, frame_rate: u32) !void {
 fn synthesize(self: Synth, output: AudioBuffer, frame_rate: u32, frame_offset: u32) void {
     const scale = 1 / @as(f32, @floatFromInt(self.pitches.count()));
     var pitch_iter = self.pitches.keyIterator();
-    while (pitch_iter.next()) |pitch| {
+    while (pitch_iter.next()) |ptch| {
         for (0..output.frame_count) |frame|
             for (0..output.channel_count) |channel| {
-                const phase = @as(f32, @floatFromInt(frame_offset + frame)) * pitch_util.freq(pitch.*) / @as(f32, @floatFromInt(frame_rate));
+                const phase = @as(f32, @floatFromInt(frame_offset + frame)) * pitch_util.freq(ptch.*) / @as(f32, @floatFromInt(frame_rate));
                 const phase_fract = phase - @trunc(phase);
 
                 output.add(@intCast(frame), @intCast(channel), chip.pulse(phase_fract, 0.5) * scale);
@@ -142,10 +142,10 @@ fn synthesize(self: Synth, output: AudioBuffer, frame_rate: u32, frame_offset: u
 }
 
 /// Runs `instruction`.
-fn run(self: *Synth, instruction: data.Instruction) !void {
+fn run(self: *Synth, instruction: Track.Instruction) !void {
     switch (instruction) {
-        .start_note => |pitch| try self.pitches.put(pitch, {}),
-        .end_note => |pitch| _ = self.pitches.remove(pitch),
+        .start_note => |note_pitch| try self.pitches.put(note_pitch, {}),
+        .end_note => |note_pitch| _ = self.pitches.remove(note_pitch),
     }
 }
 
