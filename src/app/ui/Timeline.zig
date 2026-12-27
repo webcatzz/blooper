@@ -221,7 +221,7 @@ fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) void {
         .callback = .wrap(struct {
             fn callback(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)) !void {
                 if (input.wasJustActivated(.accept))
-                    try ctx.edit.insertChannel(@intCast(ctx.edit.channels.items.len));
+                    try ctx.edit.insertChannel(@intCast(ctx.edit.channels.items.len), .{});
             }
         }.callback),
     });
@@ -320,7 +320,7 @@ fn drawBodyChannel(ui: *Ui, edit: Edit, chan: Edit.Channel, x: i32, y: i32, widt
             ui,
             widthFromTicks(section.first_tick) + x - x_scroll,
             y,
-            widthFromTicks(section.duration()),
+            widthFromTicks(section.last_tick - section.first_tick),
         );
 
     switch (chan.type) {
@@ -333,7 +333,7 @@ fn drawBodyChannel(ui: *Ui, edit: Edit, chan: Edit.Channel, x: i32, y: i32, widt
                 .{
                     .x = widthFromTicks(section.first_tick) + x - x_scroll,
                     .y = y + 1,
-                    .w = widthFromTicks(section.duration()),
+                    .w = widthFromTicks(section.last_tick - section.first_tick),
                     .h = channel_height - 2,
                 },
             ),
@@ -363,7 +363,7 @@ fn drawBodySectionPattern(ui: *Ui, pattern: Edit.Pattern, first_tick: u64, last_
         ui.queue.drawSprite9Patch(.blank, .{
             .x = widthFromTicks(note.first_tick) + rect.x,
             .y = @as(i32, @trunc((max_pitch - note.pitch) * pitch_height)) + rect.y,
-            .w = widthFromTicks(note.duration()),
+            .w = widthFromTicks(note.last_tick - note.first_tick),
             .h = pitch_height_ceil,
         });
 
@@ -379,7 +379,7 @@ fn drawBodySelection(ui: *Ui, selection: Selection, ctx: Ctx, offset: math.Vec2(
             ui.outline(.{
                 .x = widthFromTicks(section.first_tick) + offset.x,
                 .y = heightFromChannelCount(coords.channel_index) + offset.y,
-                .w = widthFromTicks(section.duration()),
+                .w = widthFromTicks(section.last_tick - section.first_tick),
                 .h = channel_height,
             });
         },
@@ -406,7 +406,7 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                             .first_tick = chan_pos.tick,
                             .last_tick = chan_pos.tick + 64,
                             .data = switch (ctx.edit.channels.items[chan_pos.chan_i].type) {
-                                .melody => .{ .pattern_id = try ctx.edit.addPattern() },
+                                .melody => .{ .pattern_id = try ctx.edit.addPattern(.{}) },
                             },
                         });
                         self.sel = .{ .sect_end = .{ .channel_index = chan_pos.chan_i, .section_index = sect_i } };

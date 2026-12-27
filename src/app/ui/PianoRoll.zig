@@ -96,7 +96,7 @@ pub fn draw(self: *const PianoRoll, ui: *Ui, ctx: Ctx, rect: math.Rect(i32)) voi
         drawNote(ui, .{
             .x = widthFromTicks(note.first_tick) + main_rect.x - scroll.x,
             .y = heightFromPitch(note.pitch) + main_rect.y - scroll.y,
-            .w = widthFromTicks(note.duration()),
+            .w = widthFromTicks(note.last_tick - note.first_tick),
             .h = pitch_height,
         });
 
@@ -143,7 +143,7 @@ fn drawSelection(ui: *Ui, selection: Selection, ctx: Ctx, pattern_id: Edit.Patte
             ui.outline(.{
                 .x = widthFromTicks(note.first_tick) + rect.x - scroll.x,
                 .y = heightFromPitch(note.pitch) + rect.y - scroll.y,
-                .w = widthFromTicks(note.duration()),
+                .w = widthFromTicks(note.last_tick - note.first_tick),
                 .h = pitch_height,
             });
         },
