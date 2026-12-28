@@ -223,11 +223,14 @@ pub fn compile(self: Edit, gpa: std.mem.Allocator) !Synth.Track {
                 const pattern = self.patterns.get(section.data.pattern_id);
 
                 for (pattern.notes.items) |note| {
+                    if (note.first_tick + section.first_tick > section.last_tick)
+                        break;
+
                     const first_tick = note.first_tick + section.first_tick;
                     const note_start_index = std.sort.partitionPoint(Synth.Track.Event, sequence.events.items, first_tick, isEventBefore);
                     try sequence.events.insert(gpa, note_start_index, .{ .tick = first_tick, .instruction = .{ .start_note = note.pitch } });
 
-                    const last_tick = note.last_tick + section.first_tick;
+                    const last_tick = @min(note.last_tick + section.first_tick, section.last_tick);
                     const note_end_index = std.sort.partitionPoint(Synth.Track.Event, sequence.events.items, last_tick, isEventBefore);
                     try sequence.events.insert(gpa, note_end_index, .{ .tick = last_tick, .instruction = .{ .end_note = note.pitch } });
                 }
