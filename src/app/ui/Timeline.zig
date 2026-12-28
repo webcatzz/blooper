@@ -218,12 +218,7 @@ fn drawSkeletonTopBar(ui: *Ui, x: i32, y: i32, width: i32) void {
         .icon = .icon_add,
         .x = x + search_x_inset,
         .y = y + search_y_inset,
-        .callback = .wrap(struct {
-            fn callback(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)) !void {
-                if (input.wasJustActivated(.accept))
-                    try ctx.edit.insertChannel(@intCast(ctx.edit.channels.items.len), .{});
-            }
-        }.callback),
+        .callback = .wrap(respondAddChannelButton),
     });
 
     ui.field(.{
@@ -464,6 +459,11 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
 
         else => {},
     }
+}
+
+fn respondAddChannelButton(_: *void, input: action.State, ctx: *Ctx, _: math.Rect(i32)) !void {
+    if (input.wasJustActivated(.accept))
+        try ctx.edit.insertChannel(@intCast(ctx.edit.channels.items.len), .{});
 }
 
 /// Called when the vertical scrollbar receives input.
