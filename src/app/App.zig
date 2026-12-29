@@ -72,16 +72,17 @@ pub fn deinit(self: *App) void {
 
 /// Updates the app's state over time.
 pub fn iter(self: *App) !void {
-    switch (self.timeline.sel) {
-        .sect, .sect_start, .sect_end => |section_coords| {
-            self.piano_roll.switchPattern(self.ctx.edit
-                .channels.items[section_coords.channel_index]
-                .sections.items[section_coords.section_index]
-                .data.pattern_id);
-        },
+    // Handles application events
 
-        else => {},
-    }
+    while (self.ctx.events.pop()) |event|
+        switch (event) {
+            .timeline_selected_section_changed => |coords| {
+                self.piano_roll.switchPattern(self.ctx.edit
+                    .channels.items[coords.channel_index]
+                    .sections.items[coords.section_index]
+                    .data.melody.pattern_id);
+            },
+        };
 
     // Draws UI
 

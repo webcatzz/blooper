@@ -6,17 +6,16 @@ const Synth = @import("Synth");
 
 const Edit = @This();
 
-/// The speed at which the track is played, in ticks-per-second.
+/// The speed at which the track should be played, in ticks-per-second.
 tempo: u16 = 150,
 /// The channels in the track.
 channels: std.ArrayList(Channel) = .empty,
 /// The patterns in the track.
 patterns: slot_map.SlotMap(Pattern) = .empty,
 
-/// The allocator used by the edit.
 gpa: std.mem.Allocator,
 
-/// An audio source. Contains a set of sections.
+/// A configurable sequence of sections.
 pub const Channel = struct {
     /// Determines the additional data stored by sections.
     type: Type = .melody,
@@ -38,28 +37,44 @@ pub const Channel = struct {
         self.sections.deinit(gpa);
     }
 
-    /// Returns the index of the first section intersecting the given tick.
-    pub fn partition(self: Channel, tick: u64) u16 {
-        return @intCast(std.sort.partitionPoint(Section, self.sections.items, tick, struct {
-            fn doesSectionEndBefore(end_tick: u64, sect: Section) bool {
-                return sect.last_tick < end_tick;
-            }
-        }.doesSectionEndBefore));
+    /// Returns a slice containing all sections that start before or on `tick`.
+    pub fn sliceMaxFirstTick(self: Channel, tick: u64) []Section {
+        return self.sections.items[0..sectionPartitionPoint(self.sections.items, tick)];
     }
 };
 
+/// An interval containing additional data depending on the type of its channel.
 pub const Section = struct {
     first_tick: u64,
     last_tick: u64,
-    data: union {
-        pattern_id: Pattern.Id,
-    },
+    data: Data,
+
+    /// Coordinates uniquely identifying a section.
+    pub const Coords = struct {
+        channel_index: u16,
+        section_index: u16,
+    };
+
+    /// Additional data carried by a section, depending on the type of its
+    /// channel.
+    pub const Data = union {
+        melody: struct { pattern_id: Pattern.Id },
+    };
+
+    /// Returns the duration of the section, in ticks.
+    pub fn duration(section: *const Section) u64 {
+        return section.last_tick - section.first_tick;
+    }
 };
 
 /// A sequence of notes.
 pub const Pattern = struct {
     /// Sorted by notes' first tick, in ascending order.
-    notes: std.ArrayList(Note) = .empty,
+    notes: std.ArrayList(Note),
+    /// The number of sections referencing this pattern.
+    ///
+    /// If `0`, the pattern may be safely deinitialized.
+    ref_count: u16,
 
     /// Represents a pattern.
     pub const Id = slot_map.Id;
@@ -71,31 +86,23 @@ pub const Pattern = struct {
         self.notes.deinit(gpa);
     }
 
-    /// Returns the index of the first note intersecting the given tick.
-    pub fn partition(self: Pattern, tick: u64) u16 {
-        return @intCast(std.sort.partitionPoint(Note, self.notes.items, tick, struct {
-            fn doesNoteEndBefore(end_tick: u64, note: Note) bool {
-                return note.last_tick < end_tick;
-            }
-        }.doesNoteEndBefore));
-    }
-
-    /// Returns a slice containing all notes intersecting the range between
-    /// `first_tick` and `last_tick` (inclusive).
-    pub fn slice(self: Pattern, first_tick: u16, last_tick: u16) []Note {
-        const min_index = self.partition(first_tick);
-        for (self.notes.items[min_index..], 0..) |note, i|
-            if (note.first_tick > last_tick)
-                return self.notes.items[min_index..i];
-        return self.notes.items[min_index..];
+    /// Returns a slice containing all notes that start before or on `tick`.
+    pub fn sliceMaxFirstTick(self: Pattern, tick: u16) []Note {
+        return self.notes.items[0..notePartitionPoint(self.notes.items, tick)];
     }
 };
 
+/// An interval with a pitch and volume.
 pub const Note = struct {
     first_tick: u16,
     last_tick: u16,
     pitch: u7,
     volume: u4 = 0xf,
+
+    /// Returns the duration of the note, in ticks.
+    pub fn duration(note: Note) u16 {
+        return note.last_tick - note.first_tick;
+    }
 };
 
 /// Returns a new edit.
@@ -111,8 +118,8 @@ pub fn init(gpa: std.mem.Allocator) !Edit {
 ///
 /// The edit should not be used after calling this function.
 pub fn deinit(self: *Edit) void {
-    for (self.channels.items) |*chan|
-        chan.deinit(self.gpa);
+    for (self.channels.items) |*channel|
+        channel.deinit(self.gpa);
     self.channels.deinit(self.gpa);
 
     var pattern_iterator = self.patterns.ptrIterator();
@@ -130,47 +137,79 @@ pub fn insertChannel(self: *Edit, index: u16, channel: Channel) !void {
     try self.channels.insert(self.gpa, index, channel);
 }
 
-/// Removes the channel at `index` and returns it.
-pub fn removeChannel(self: *Edit, index: u16) Channel {
-    return self.channels.orderedRemove(index);
+/// Removes the channel at `index`.
+pub fn removeChannel(self: *Edit, index: u16) void {
+    _ = self.channels.orderedRemove(index);
 }
 
-/// Inserts `section` into the channel at `channel_index` and returns its new
-/// index.
-pub fn insertSection(self: *Edit, channel_index: u16, section: Section) !u16 {
-    const sections = &self.channels.items[channel_index].sections;
-    if (sections.items.len >= std.math.maxInt(u16))
+/// Inserts a new section in the interval from `first_tick` to `last_tick` in
+/// the channel at `channel_index` and returns its index.
+pub fn insertSection(self: *Edit, channel_index: u16, first_tick: u64, last_tick: u64) !u16 {
+    const channel = &self.channels.items[channel_index];
+    if (channel.sections.items.len >= std.math.maxInt(u16))
         return error.IndexOverflow;
 
-    const index = self.sectionIndex(channel_index, section.first_tick);
-    try sections.insert(self.gpa, index, section);
+    const data: Section.Data = switch (channel.type) {
+        .melody => .{
+            .melody = .{
+                .pattern_id = try self.patterns.insert(self.gpa, .{ .notes = .empty, .ref_count = 1 }),
+            },
+        },
+    };
+
+    const index = sectionPartitionPoint(channel.sections.items, first_tick);
+    try channel.sections.insert(self.gpa, index, .{ .first_tick = first_tick, .last_tick = last_tick, .data = data });
+
     return index;
 }
 
-/// Removes the section at `section_index` from the channel at `channel_index`
-/// and returns it.
+/// Removes the section at `section_index` from the channel at `channel_index`.
 pub fn removeSection(self: *Edit, channel_index: u16, section_index: u16) void {
-    _ = self.channels.items[channel_index].sections.orderedRemove(section_index);
+    const channel = &self.channels.items[channel_index];
+    const section = channel.sections.orderedRemove(section_index);
+
+    switch (channel.type) {
+        .melody => {
+            const pattern = self.patterns.ptr(section.data.melody.pattern_id);
+            if (pattern.ref_count == 1)
+                _ = self.patterns.remove(section.data.melody.pattern_id)
+            else
+                pattern.ref_count -= 1;
+        },
+    }
 }
 
 /// Moves the section at `section_index` in the channel at `channel_index` to
 /// start at `first_tick`. Returns the new index of the section.
 pub fn moveSection(self: *Edit, channel_index: u16, section_index: u16, first_tick: u64) u16 {
     const sections = self.channels.items[channel_index].sections.items;
-    const index = self.sectionIndex(channel_index, first_tick);
-    std.mem.swap(Section, &sections[section_index], &sections[index]);
-    sections[index].first_tick = first_tick;
-    return index;
+
+    var new_index = sectionPartitionPoint(sections, first_tick);
+    if (new_index > section_index) new_index -= 1;
+    reorder(Section, sections, section_index, new_index);
+
+    sections[new_index].last_tick = first_tick + sections[new_index].duration();
+    sections[new_index].first_tick = first_tick;
+    return new_index;
 }
 
-/// Adds `pattern` and returns its new ID.
-pub fn addPattern(self: *Edit, pattern: Pattern) !Pattern.Id {
-    return self.patterns.insert(self.gpa, pattern);
+/// Moves the start of the section at `section_index` in the channel at
+/// `channel_index` to `first_tick`. Returns the new index of the section.
+pub fn resizeSectionStart(self: *Edit, channel_index: u16, section_index: u16, first_tick: u64) u16 {
+    const sections = self.channels.items[channel_index].sections.items;
+
+    var new_index = sectionPartitionPoint(sections, first_tick);
+    if (new_index > section_index) new_index -= 1;
+    reorder(Section, sections, section_index, new_index);
+
+    sections[new_index].first_tick = first_tick;
+    return new_index;
 }
 
-/// Removes the pattern associated with `id` and returns it.
-pub fn removePattern(self: *Edit, id: Pattern.Id) Pattern {
-    return self.patterns.remove(id);
+/// Moves the end of the section at `section_index` in the channel at
+/// `channel_index` to `last_tick`.
+pub fn resizeSectionEnd(self: *Edit, channel_index: u16, section_index: u16, last_tick: u64) void {
+    self.channels.items[channel_index].sections.items[section_index].last_tick = last_tick;
 }
 
 /// Inserts `note` into the pattern associated with `pattern_id` and returns its
@@ -192,22 +231,37 @@ pub fn removeNote(self: *Edit, pattern_id: Pattern.Id, note_index: u16) void {
 }
 
 /// Moves the note at `note_index` in the channel at `channel_index` to start at
-/// `first_tick`. Returns the new index of the note.
+/// `first_tick` with `pitch`. Returns the new index of the note.
 pub fn moveNote(self: *Edit, pattern_id: Pattern.Id, note_index: u16, first_tick: u16, pitch: u7) u16 {
-    const notes = self.patterns.get(pattern_id).notes.items;
-    const index = self.noteIndex(pattern_id, first_tick);
-    std.mem.swap(Pattern.Note, &notes[note_index], &notes[index]);
-    notes[index].first_tick = first_tick;
-    notes[index].pitch = pitch;
-    return index;
+    const notes = self.patterns.constPtr(pattern_id).notes.items;
+
+    var new_index = notePartitionPoint(notes, first_tick);
+    if (new_index > note_index) new_index -= 1;
+    reorder(Note, notes, note_index, new_index);
+
+    notes[new_index].last_tick = first_tick + notes[new_index].duration();
+    notes[new_index].first_tick = first_tick;
+    notes[new_index].pitch = pitch;
+    return new_index;
 }
 
-fn sectionIndex(self: Edit, channel_index: u16, first_tick: u64) u16 {
-    return @intCast(std.sort.partitionPoint(Section, self.channels.items[channel_index].sections.items, first_tick, doesSectionStartBefore));
+/// Moves the start of the note at `note_index` in the pattern associated with
+/// `pattern_id` to `first_tick`. Returns the new index of the note.
+pub fn resizeNoteStart(self: *Edit, pattern_id: Pattern.Id, note_index: u16, first_tick: u16) u16 {
+    const notes = self.patterns.constPtr(pattern_id).notes.items;
+
+    var new_index = notePartitionPoint(notes, first_tick);
+    if (new_index > note_index) new_index -= 1;
+    reorder(Note, notes, note_index, new_index);
+
+    notes[new_index].first_tick = first_tick;
+    return new_index;
 }
 
-fn noteIndex(self: Edit, pattern_id: Pattern.Id, first_tick: u16) u16 {
-    return @intCast(std.sort.partitionPoint(Note, self.patterns.get(pattern_id).notes.items, first_tick, doesNoteStartBefore));
+/// Moves the end of the note at `note_index` in the pattern associated with
+/// `pattern_id` to `last_tick`.
+pub fn resizeNoteEnd(self: *Edit, pattern_id: Pattern.Id, note_index: u16, last_tick: u16) void {
+    self.patterns.constPtr(pattern_id).notes.items[note_index].last_tick = last_tick;
 }
 
 // Compilation
@@ -220,7 +274,7 @@ pub fn compile(self: Edit, gpa: std.mem.Allocator) !Synth.Track {
     for (self.channels.items) |channel|
         switch (channel.type) {
             .melody => for (channel.sections.items) |section| {
-                const pattern = self.patterns.get(section.data.pattern_id);
+                const pattern = self.patterns.get(section.data.melody.pattern_id);
 
                 for (pattern.notes.items) |note| {
                     if (note.first_tick + section.first_tick > section.last_tick)
@@ -255,4 +309,128 @@ fn doesSectionStartBefore(tick: u64, section: Section) bool {
 
 fn isEventBefore(tick: u64, event: Synth.Track.Event) bool {
     return event.tick < tick;
+}
+
+/// Returns the index of the partition point of `notes`, dividing notes starting
+/// before and after `tick`.
+fn notePartitionPoint(notes: []const Note, first_tick: u16) u16 {
+    return @intCast(std.sort.partitionPoint(Note, notes, first_tick, doesNoteStartBefore));
+}
+
+/// Returns the index of the partition point of `sections`, dividing sections
+/// starting before and after `tick`.
+fn sectionPartitionPoint(sections: []const Section, first_tick: u64) u16 {
+    return @intCast(std.sort.partitionPoint(Section, sections, first_tick, doesSectionStartBefore));
+}
+
+/// Returns `true` if `notes` are sorted by their first tick.
+fn areNotesSorted(notes: []const Note) bool {
+    return std.sort.isSorted(Note, notes, {}, struct {
+        fn lessThan(_: void, note_a: Note, note_b: Note) bool {
+            return note_a.first_tick < note_b.first_tick;
+        }
+    }.lessThan);
+}
+
+/// Returns `true` if `sections` are sorted by their first tick.
+fn areSectionsSorted(sections: []const Section) bool {
+    return std.sort.isSorted(Section, sections, {}, struct {
+        fn lessThan(_: void, section_a: Section, section_b: Section) bool {
+            return section_a.first_tick < section_b.first_tick;
+        }
+    }.lessThan);
+}
+
+/// Moves the item at `source_index` in `buf` to `dest_index`, preserving the
+/// order of other items.
+fn reorder(T: type, buf: []T, source_index: usize, dest_index: usize) void {
+    std.debug.assert(source_index < buf.len);
+    std.debug.assert(dest_index < buf.len);
+    const item = buf[source_index];
+    if (dest_index < source_index)
+        @memmove(buf[dest_index + 1 .. source_index + 1], buf[dest_index..source_index])
+    else if (source_index < dest_index)
+        @memmove(buf[source_index..dest_index], buf[source_index + 1 .. dest_index + 1]);
+    buf[dest_index] = item;
+}
+
+// Tests
+
+test insertSection {
+    var edit: Edit = try .init(std.testing.allocator);
+    defer edit.deinit();
+
+    try edit.insertChannel(0, .{});
+
+    // Base
+    _ = try edit.insertSection(0, 0, 0);
+    try std.testing.expectEqual(1, edit.channels.items[0].sections.items.len);
+
+    // Ordered
+    _ = try edit.insertSection(0, 6, 6);
+    try std.testing.expectEqual(2, edit.channels.items[0].sections.items.len);
+    try std.testing.expect(areSectionsSorted(edit.channels.items[0].sections.items));
+
+    // Unordered
+    _ = try edit.insertSection(0, 2, 2);
+    try std.testing.expectEqual(3, edit.channels.items[0].sections.items.len);
+    try std.testing.expect(areSectionsSorted(edit.channels.items[0].sections.items));
+
+    // Duplicate first tick
+    _ = try edit.insertSection(0, 2, 2);
+    try std.testing.expectEqual(4, edit.channels.items[0].sections.items.len);
+    try std.testing.expect(areSectionsSorted(edit.channels.items[0].sections.items));
+}
+
+test moveSection {
+    var edit: Edit = try .init(std.testing.allocator);
+    defer edit.deinit();
+
+    try edit.insertChannel(0, .{});
+
+    _ = try edit.insertSection(0, 0, 0);
+    _ = try edit.insertSection(0, 2, 2);
+    _ = try edit.insertSection(0, 4, 4);
+    _ = try edit.insertSection(0, 6, 6);
+    _ = try edit.insertSection(0, 8, 8);
+    try std.testing.expect(areSectionsSorted(edit.channels.items[0].sections.items));
+
+    // move right
+    _ = edit.moveSection(0, 1, 5);
+    try std.testing.expect(areSectionsSorted(edit.channels.items[0].sections.items));
+
+    // move left
+    _ = edit.moveSection(0, 3, 1);
+    try std.testing.expect(areSectionsSorted(edit.channels.items[0].sections.items));
+}
+
+test "pattern allocation and deallocation" {
+    var edit: Edit = try .init(std.testing.allocator);
+    defer edit.deinit();
+
+    try edit.insertChannel(0, .{ .type = .melody });
+
+    _ = try edit.insertSection(0, undefined, undefined);
+    try std.testing.expectEqual(1, edit.patterns.count());
+
+    edit.removeSection(0, 0);
+    try std.testing.expectEqual(0, edit.patterns.count());
+}
+
+test areSectionsSorted {
+    try std.testing.expect(areSectionsSorted(&.{}));
+
+    try std.testing.expect(areSectionsSorted(&.{
+        .{ .first_tick = 0, .last_tick = undefined, .data = undefined },
+    }));
+
+    try std.testing.expect(areSectionsSorted(&.{
+        .{ .first_tick = 1, .last_tick = undefined, .data = undefined },
+        .{ .first_tick = 2, .last_tick = undefined, .data = undefined },
+    }));
+
+    try std.testing.expect(!areSectionsSorted(&.{
+        .{ .first_tick = 2, .last_tick = undefined, .data = undefined },
+        .{ .first_tick = 1, .last_tick = undefined, .data = undefined },
+    }));
 }

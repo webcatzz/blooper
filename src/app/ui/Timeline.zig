@@ -30,24 +30,22 @@ const top_bar_height = 10;
 
 /// A position in a channel.
 const ChannelPos = struct { chan_i: u16, tick: u64 };
-/// Coordinates of a section.
-const SectionCoords = struct { channel_index: u16, section_index: u16 };
 
 /// A target of a cursor.
 const Target = union(enum) {
     none,
     chan: ChannelPos,
-    sect: SectionCoords,
-    sect_start: SectionCoords,
-    sect_end: SectionCoords,
+    sect: Edit.Section.Coords,
+    sect_start: Edit.Section.Coords,
+    sect_end: Edit.Section.Coords,
 };
 
 /// A user selection.
 const Selection = union(enum) {
     none,
-    sect: SectionCoords,
-    sect_start: SectionCoords,
-    sect_end: SectionCoords,
+    sect: Edit.Section.Coords,
+    sect_start: Edit.Section.Coords,
+    sect_end: Edit.Section.Coords,
 };
 
 /// Converts the given width to a duration in ticks.
@@ -194,26 +192,29 @@ fn drawBodyChannel(ui: *Ui, edit: Edit, chan: Edit.Channel, x: i32, y: i32, widt
     if (is_odd)
         ui.queue.drawSpriteRepeat(.dither_2, .{ .x = x, .y = y, .w = width, .h = channel_height });
 
-    var sections = chan.sections.items[chan.partition(min_tick)..];
+    var sections = chan.sections.items;
     for (sections, 0..) |section, i|
         if (section.first_tick > max_tick) {
             sections.len = i;
             break;
         };
 
-    for (sections) |section|
+    for (sections) |section| {
+        if (section.last_tick < min_tick) continue;
         drawBodySection(
             ui,
             widthFromTicks(section.first_tick) + x - x_scroll,
             y,
             widthFromTicks(section.last_tick - section.first_tick),
         );
+    }
 
     switch (chan.type) {
-        .melody => for (sections) |section|
+        .melody => for (sections) |section| {
+            if (section.last_tick < min_tick) continue;
             drawBodySectionPattern(
                 ui,
-                edit.patterns.get(section.data.pattern_id),
+                edit.patterns.get(section.data.melody.pattern_id),
                 section.first_tick,
                 section.last_tick,
                 .{
@@ -222,7 +223,8 @@ fn drawBodyChannel(ui: *Ui, edit: Edit, chan: Edit.Channel, x: i32, y: i32, widt
                     .w = widthFromTicks(section.last_tick - section.first_tick),
                     .h = channel_height - 2,
                 },
-            ),
+            );
+        },
     }
 }
 
@@ -231,7 +233,7 @@ fn drawBodySection(ui: *Ui, x: i32, y: i32, width: i32) void {
 }
 
 fn drawBodySectionPattern(ui: *Ui, pattern: Edit.Pattern, first_tick: u64, last_tick: u64, rect: math.Rect(i32)) void {
-    const notes = pattern.slice(0, @intCast(last_tick - first_tick));
+    const notes = pattern.sliceMaxFirstTick(@intCast(last_tick - first_tick));
     if (notes.len == 0) return;
 
     ui.clip(rect);
@@ -288,19 +290,25 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                     .none => self.sel = .none,
 
                     .chan => |chan_pos| {
-                        const sect_i = try ctx.edit.insertSection(chan_pos.chan_i, .{
-                            .first_tick = chan_pos.tick,
-                            .last_tick = chan_pos.tick + 64,
-                            .data = switch (ctx.edit.channels.items[chan_pos.chan_i].type) {
-                                .melody => .{ .pattern_id = try ctx.edit.addPattern(.{}) },
-                            },
-                        });
+                        const sect_i = try ctx.edit.insertSection(chan_pos.chan_i, chan_pos.tick, chan_pos.tick + 64);
                         self.sel = .{ .sect_end = .{ .channel_index = chan_pos.chan_i, .section_index = sect_i } };
+                        try ctx.emit(.{ .timeline_selected_section_changed = .{ .channel_index = chan_pos.chan_i, .section_index = sect_i } });
                     },
 
-                    .sect => |sect_coords| self.sel = .{ .sect = sect_coords },
-                    .sect_start => |sect_coords| self.sel = .{ .sect_start = sect_coords },
-                    .sect_end => |sect_coords| self.sel = .{ .sect_end = sect_coords },
+                    .sect => |sect_coords| {
+                        self.sel = .{ .sect = sect_coords };
+                        try ctx.emit(.{ .timeline_selected_section_changed = sect_coords });
+                    },
+
+                    .sect_start => |sect_coords| {
+                        self.sel = .{ .sect_start = sect_coords };
+                        try ctx.emit(.{ .timeline_selected_section_changed = sect_coords });
+                    },
+
+                    .sect_end => |sect_coords| {
+                        self.sel = .{ .sect_end = sect_coords };
+                        try ctx.emit(.{ .timeline_selected_section_changed = sect_coords });
+                    },
                 }
             else if (input.wasJustActivated(.remove))
                 switch (self.sel) {
