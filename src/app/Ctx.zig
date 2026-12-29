@@ -5,10 +5,17 @@ const std = @import("std");
 
 /// The current track.
 edit: Edit,
+/// Application events waiting to be processed.
+events: std.ArrayList(Event) = .empty,
 /// If `true`, `synth` is playing the track in `edit`.
 is_synth_playing: bool = false,
 
 gpa: std.mem.Allocator,
+
+/// An application event.
+const Event = union(enum) {
+    timeline_selected_section_changed: Edit.Section.Coords,
+};
 
 /// Returns a new context.
 ///
@@ -27,5 +34,11 @@ pub fn init(gpa: std.mem.Allocator) !@This() {
 ///
 /// The context should not be used after calling this function.
 pub fn deinit(self: *@This()) void {
+    self.events.deinit(self.gpa);
     self.edit.deinit();
+}
+
+/// Emits the given event.
+pub fn emit(self: *@This(), event: Event) !void {
+    try self.events.append(self.gpa, event);
 }
