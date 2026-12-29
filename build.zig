@@ -151,21 +151,27 @@ pub fn build(b: *std.Build) !void {
     b.installArtifact(app_exe);
     b.installFile("res/spr.aseprite", "res/spr.aseprite");
 
-    const app_run = b.addRunArtifact(app_exe);
-    app_run.step.dependOn(b.getInstallStep());
+    const app_cmd = b.addRunArtifact(app_exe);
+    app_cmd.step.dependOn(b.getInstallStep());
+
+    const app_test_exe = b.addTest(.{ .root_module = app_mod });
+    const app_test_cmd = b.addRunArtifact(app_test_exe);
 
     const bundle_dsym = b.addSystemCommand(&.{ "dsymutil", "zig-out/bin/blooper" });
     bundle_dsym.step.dependOn(b.getInstallStep());
-    const app_profile_run = b.addSystemCommand(&.{ "sudo", "zig-out/bin/blooper" });
-    app_profile_run.step.dependOn(&bundle_dsym.step);
+    const app_profile_cmd = b.addSystemCommand(&.{ "sudo", "zig-out/bin/blooper" });
+    app_profile_cmd.step.dependOn(&bundle_dsym.step);
 
     // Steps
 
     const run_step = b.step("run", "Run the app");
-    run_step.dependOn(&app_run.step);
+    run_step.dependOn(&app_cmd.step);
 
     const profile_step = b.step("profile", "Profile the app");
-    profile_step.dependOn(&app_profile_run.step);
+    profile_step.dependOn(&app_profile_cmd.step);
+
+    const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(&app_test_cmd.step);
 
     const ck_step = b.step("check", "Analyze code without compiling");
     ck_step.dependOn(&app_exe.step);
