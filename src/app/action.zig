@@ -119,7 +119,7 @@ pub const State = struct {
                 for (self.bindings.get(action)) |maybe_binding|
                     if (maybe_binding) |binding|
                         if (binding.button == button_event.button and
-                            self.areModifiersPressed(maybe_binding.modifiers))
+                            self.areModifiersPressed(binding.modifiers))
                             return true,
             else => {},
         }
