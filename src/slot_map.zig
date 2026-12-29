@@ -152,6 +152,16 @@ pub fn SlotMap(T: type) type {
             return &slot.value;
         }
 
+        /// Returns the number of items in the map.
+        pub fn count(self: @This()) Index {
+            var total: Index = 0;
+            for (self.slots) |slot|
+                if (slot.state() == .occupied) {
+                    total += 1;
+                };
+            return total;
+        }
+
         /// Returns an iterator over pointers to items in the slot map.
         pub fn ptrIterator(self: *@This()) struct {
             slot_map: *SlotMap(T),
