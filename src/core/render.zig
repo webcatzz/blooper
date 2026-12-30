@@ -46,9 +46,12 @@ pub const Queue = struct {
     gpu_color_buffer_view: sokol.gfx.View,
     gpu_pipeline: sokol.gfx.Pipeline,
 
-    /// If `true`, the queue has encountered an error and will return it on the
-    /// next call to `flush`.
-    failed: bool = false,
+    /// If not `null`, the queue has encountered an error and will return it on
+    /// the next call to `flush`.
+    pending_error: ?Error = null,
+
+    /// An error that might occur while drawing.
+    pub const Error = error{OutOfMemory};
 
     /// A rendering operation.
     const Command = union(enum) {
@@ -151,12 +154,12 @@ pub const Queue = struct {
     /// Queues the given vertices to be drawn.
     pub fn draw(self: *Queue, vertices: []const Vertex) void {
         if (self.vertex_buffer.items.len +| vertices.len > std.math.maxInt(u32)) {
-            self.fail();
+            self.queueError(error.OutOfMemory);
             return;
         }
 
-        self.vertex_buffer.appendSlice(self.gpa, vertices) catch {
-            self.fail();
+        self.vertex_buffer.appendSlice(self.gpa, vertices) catch |err| {
+            self.queueError(err);
             return;
         };
 
@@ -165,8 +168,8 @@ pub const Queue = struct {
                 last_cmd.draw += @intCast(vertices.len);
                 return;
             };
-        self.command_buffer.append(self.gpa, .{ .draw = @intCast(vertices.len) }) catch
-            self.fail();
+        self.command_buffer.append(self.gpa, .{ .draw = @intCast(vertices.len) }) catch |err|
+            self.queueError(err);
     }
 
     /// Draws the given slice of the spritesheet with `pos` at its top-left
@@ -203,8 +206,8 @@ pub const Queue = struct {
 
     /// Draws the given slice of the spritesheet repeated to fill `dst`.
     pub fn drawSliceRepeat(self: *Queue, src: math.Rect(u8), dst: math.Rect(i32)) void {
-        self.command_buffer.ensureUnusedCapacity(self.gpa, 8) catch {
-            self.fail();
+        self.command_buffer.ensureUnusedCapacity(self.gpa, 8) catch |err| {
+            self.queueError(err);
             return;
         };
 
@@ -305,8 +308,8 @@ pub const Queue = struct {
 
     /// Sets the color at `index` in the palette to `color`.
     pub fn recolor(self: *Queue, pairs: []const struct { Color.Index, Color }) void {
-        self.command_buffer.ensureUnusedCapacity(self.gpa, pairs.len + 1) catch
-            self.fail();
+        self.command_buffer.ensureUnusedCapacity(self.gpa, pairs.len + 1) catch |err|
+            self.queueError(err);
         for (pairs) |pair|
             self.command_buffer.appendAssumeCapacity(.{ .recolor = .{ .index = pair[0], .color = pair[1] } });
         self.command_buffer.appendAssumeCapacity(.apply_palette);
@@ -314,48 +317,48 @@ pub const Queue = struct {
 
     /// Resets the palette to its initial state.
     pub fn resetPalette(self: *Queue) void {
-        self.command_buffer.appendSlice(self.gpa, &.{ .reset_palette, .apply_palette }) catch
-            self.fail();
+        self.command_buffer.appendSlice(self.gpa, &.{ .reset_palette, .apply_palette }) catch |err|
+            self.queueError(err);
     }
 
     /// Resets the palette to its initial state. Unlike `resetPalette`, the
     /// palette will not be visibly reset until the next call to `recolor` or
     /// `resetPalette`.
     pub fn resetPaletteNoApply(self: *Queue) void {
-        self.command_buffer.append(self.gpa, .reset_palette) catch
-            self.fail();
+        self.command_buffer.append(self.gpa, .reset_palette) catch |err|
+            self.queueError(err);
     }
 
     /// Sets the dithering mode used by subsequent drawing operations.
     pub fn setDither(self: *Queue, dither: Dither) void {
-        self.command_buffer.append(self.gpa, .{ .dither = dither }) catch
-            self.fail();
+        self.command_buffer.append(self.gpa, .{ .dither = dither }) catch |err|
+            self.queueError(err);
     }
 
     /// Clips subsequent drawing operations to the given rectangle.
     pub fn clip(self: *Queue, rect: math.Rect(i32)) void {
-        self.command_buffer.append(self.gpa, .{ .clip = rect }) catch
-            self.fail();
+        self.command_buffer.append(self.gpa, .{ .clip = rect }) catch |err|
+            self.queueError(err);
     }
 
     /// Ignores any previous clipping for subsequent drawing operations.
     pub fn unclip(self: *Queue) void {
-        self.command_buffer.append(self.gpa, .unclip) catch
-            self.fail();
+        self.command_buffer.append(self.gpa, .unclip) catch |err|
+            self.queueError(err);
     }
 
-    /// Records an error.
-    fn fail(self: *Queue) void {
+    /// Queues `err` to be returned on the next call to `flush`.
+    fn queueError(self: *Queue, err: Error) void {
         @branchHint(.cold);
-        self.failed = true;
+        self.pending_error = err;
     }
 
     /// Submits all queued operations to be rendered and clears the queue.
     pub fn flush(self: *Queue) !void {
-        if (self.failed) {
+        if (self.pending_error) |err| {
             @branchHint(.cold);
-            self.failed = false;
-            return error.OutOfMemory; // OOM is the only cause of `self._failed = true`
+            self.pending_error = null;
+            return err;
         }
 
         if (self.vertex_buffer.items.len > self.gpu_vertex_buffer_capacity) {
