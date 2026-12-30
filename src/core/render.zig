@@ -92,12 +92,7 @@ pub const Queue = struct {
     /// The queue is owned by the caller and should be freed by calling
     /// `deinit`.
     pub fn init(gpa: std.mem.Allocator, io: std.Io) !Queue {
-        const exe_path = try std.process.executableDirPathAlloc(io, gpa);
-        defer gpa.free(exe_path);
-        const app_dir = try std.Io.Dir.openDirAbsolute(io, std.fs.path.dirname(exe_path) orelse exe_path, .{});
-        defer app_dir.close(io);
-
-        const spritesheet = try loadSpritesheet(gpa, io, app_dir);
+        const spritesheet = try loadSpritesheet(gpa, io);
 
         const view = sokol.gfx.makeView(.{
             .label = "Spritesheet view",
@@ -704,11 +699,16 @@ pub fn height() i32 {
 }
 
 /// Loads the spritesheet.
-fn loadSpritesheet(gpa: std.mem.Allocator, io: std.Io, exe_dir: std.Io.Dir) !struct {
+fn loadSpritesheet(gpa: std.mem.Allocator, io: std.Io) !struct {
     image: sokol.gfx.Image,
     color_buffer: sokol.gfx.Buffer,
 } {
-    const file = try exe_dir.openFile(io, "res/spr.aseprite", .{});
+    const exe_dir_path = try std.process.executableDirPathAlloc(io, gpa);
+    defer gpa.free(exe_dir_path);
+    const pkg_dir = try std.Io.Dir.openDirAbsolute(io, std.fs.path.dirname(exe_dir_path) orelse exe_dir_path, .{});
+    defer pkg_dir.close(io);
+
+    const file = try pkg_dir.openFile(io, "res/spr.aseprite", .{});
     defer file.close(io);
     var file_buf: [32]u8 = undefined;
     var file_reader = file.reader(io, &file_buf);
