@@ -35,7 +35,8 @@ pub const Queue = struct {
     vertex_buffer: std.ArrayList(Vertex) = .empty,
     gpa: std.mem.Allocator,
 
-    gpu_vertex_buffer: sokol.gfx.Buffer,
+    gpu_vertex_buffer: sokol.gfx.Buffer = .{ .id = sokol.gfx.invalid_id },
+    gpu_vertex_buffer_capacity: u32 = 0,
     gpu_image: sokol.gfx.Image,
     gpu_view: sokol.gfx.View,
     gpu_sampler: sokol.gfx.Sampler,
@@ -86,12 +87,6 @@ pub const Queue = struct {
     /// The queue is owned by the caller and should be freed by calling
     /// `deinit`.
     pub fn init(gpa: std.mem.Allocator, io: std.Io) !Queue {
-        const vtx_buf = sokol.gfx.makeBuffer(.{
-            .label = "Vertex buffer",
-            .size = @sizeOf(Vertex),
-            .usage = .{ .vertex_buffer = true, .write_transient = true },
-        });
-
         const exe_path = try std.process.executableDirPathAlloc(io, gpa);
         defer gpa.free(exe_path);
         const app_dir = try std.Io.Dir.openDirAbsolute(io, std.fs.path.dirname(exe_path) orelse exe_path, .{});
@@ -129,7 +124,6 @@ pub const Queue = struct {
 
         return .{
             .gpa = gpa,
-            .gpu_vertex_buffer = vtx_buf,
             .gpu_image = spritesheet.image,
             .gpu_view = view,
             .gpu_sampler = sampler,
@@ -156,31 +150,23 @@ pub const Queue = struct {
 
     /// Queues the given vertices to be drawn.
     pub fn draw(self: *Queue, vertices: []const Vertex) void {
-        if (vertices.len > self.vertex_buffer.capacity - self.vertex_buffer.items.len) {
-            self.vertex_buffer.ensureTotalCapacity(self.gpa, self.vertex_buffer.items.len + vertices.len) catch {
-                self.fail();
-                return;
-            };
-
-            const gpu_vtx_buf = sokol.gfx.makeBuffer(.{
-                .label = @typeName(Queue) ++ "._gpu_vtx_buf",
-                .usage = .{ .vertex_buffer = true, .write_transient = true },
-                .size = self.vertex_buffer.capacity * @sizeOf(Vertex),
-            });
-            sokol.gfx.destroyBuffer(self.gpu_vertex_buffer);
-            self.gpu_vertex_buffer = gpu_vtx_buf;
+        if (self.vertex_buffer.items.len + vertices.len > std.math.maxInt(u32)) {
+            self.fail();
+            return;
         }
-        self.vertex_buffer.appendSliceAssumeCapacity(vertices);
+
+        self.vertex_buffer.appendSlice(self.gpa, vertices) catch {
+            self.fail();
+            return;
+        };
 
         if (self.command_buffer.lastPtr()) |last_cmd|
             if (last_cmd.* == .draw) {
                 last_cmd.draw += @intCast(vertices.len);
                 return;
             };
-        self.command_buffer.append(self.gpa, .{ .draw = @intCast(vertices.len) }) catch {
+        self.command_buffer.append(self.gpa, .{ .draw = @intCast(vertices.len) }) catch
             self.fail();
-            return;
-        };
     }
 
     /// Draws the given slice of the spritesheet with `pos` at its top-left
@@ -366,6 +352,14 @@ pub const Queue = struct {
             return error.OutOfMemory; // OOM is the only cause of `self._failed = true`
         }
 
+        if (self.vertex_buffer.items.len > self.gpu_vertex_buffer_capacity) {
+            self.gpu_vertex_buffer_capacity = @intCast(self.vertex_buffer.items.len);
+            self.gpu_vertex_buffer = sokol.gfx.makeBuffer(.{
+                .label = "vertex buffer",
+                .size = self.gpu_vertex_buffer_capacity * @sizeOf(Vertex),
+                .usage = .{ .vertex_buffer = true, .write_transient = true },
+            });
+        }
         if (self.vertex_buffer.items.len > 0)
             sokol.gfx.writeBufferTransient(.{
                 .src = .{ .data = .{
@@ -373,10 +367,7 @@ pub const Queue = struct {
                     .size = self.vertex_buffer.items.len * @sizeOf(Vertex),
                 } },
                 .dst = .{ .buffer = self.gpu_vertex_buffer },
-            })
-        else {
-            @branchHint(.cold);
-        }
+            });
 
         sokol.gfx.beginPass(.{
             .swapchain = sokol.glue.swapchain(),
