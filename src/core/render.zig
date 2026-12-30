@@ -27,6 +27,8 @@ const sokol = @import("sokol");
 const std = @import("std");
 
 /// A multiplier applied to all vertex positions.
+///
+/// Should be kept in sync with the shader implementation.
 pub const scale = 3;
 
 /// A queue of rendering operations.
@@ -65,6 +67,9 @@ pub const Queue = struct {
         reset_palette,
         /// Applies the palette to subsequent commands.
         apply_palette,
+
+        /// Sets the dithering mode used by subsequent drawing operations.
+        dither: Dither,
 
         /// Sets the clipping rectangle.
         clip: math.Rect(i32),
@@ -326,6 +331,12 @@ pub const Queue = struct {
             self.fail();
     }
 
+    /// Sets the dithering mode used by subsequent drawing operations.
+    pub fn setDither(self: *Queue, dither: Dither) void {
+        self.command_buffer.append(self.gpa, .{ .dither = dither }) catch
+            self.fail();
+    }
+
     /// Clips subsequent drawing operations to the given rectangle.
     pub fn clip(self: *Queue, rect: math.Rect(i32)) void {
         self.command_buffer.append(self.gpa, .{ .clip = rect }) catch
@@ -408,6 +419,10 @@ pub const Queue = struct {
             .ptr = &shd.PaletteUniform{ .palette = palette },
             .size = @sizeOf(shd.PaletteUniform),
         });
+        sokol.gfx.applyUniforms(shd.UB_dither_uniform, .{
+            .ptr = &shd.DitherUniform{ .dither_bitmask = @backingInt(Dither.full) },
+            .size = @sizeOf(shd.DitherUniform),
+        });
 
         var vtx_i: u32 = 0;
         for (self.command_buffer.items) |command|
@@ -443,6 +458,13 @@ pub const Queue = struct {
                     sokol.gfx.applyUniforms(shd.UB_palette_uniform, .{
                         .ptr = &palette,
                         .size = @sizeOf(@TypeOf(palette)),
+                    });
+                },
+
+                .dither => |dither| {
+                    sokol.gfx.applyUniforms(shd.UB_dither_uniform, .{
+                        .ptr = &shd.DitherUniform{ .dither_bitmask = @as(i32, @backingInt(dither)) },
+                        .size = @sizeOf(shd.DitherUniform),
                     });
                 },
 
@@ -660,6 +682,15 @@ pub const Color = enum {
             return @fromBackingInt(@backingInt(color));
         }
     };
+};
+
+/// A dithering mode.
+pub const Dither = enum(u4) {
+    empty = 0b0000,
+    quarter_full = 0b1000,
+    half = 0b1001,
+    quarter_empty = 0b1101,
+    full = 0b1111,
 };
 
 /// Returns the width of the rendering viewport, in pixels.
