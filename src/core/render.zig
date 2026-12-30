@@ -150,7 +150,7 @@ pub const Queue = struct {
 
     /// Queues the given vertices to be drawn.
     pub fn draw(self: *Queue, vertices: []const Vertex) void {
-        if (self.vertex_buffer.items.len + vertices.len > std.math.maxInt(u32)) {
+        if (self.vertex_buffer.items.len +| vertices.len > std.math.maxInt(u32)) {
             self.fail();
             return;
         }
