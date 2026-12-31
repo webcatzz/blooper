@@ -66,6 +66,8 @@ pub fn deinit(self: *App) void {
     self.synth_inbox.deinit(self.ctx.gpa);
     self.synth.deinit(self.ctx.gpa);
 
+    self.timeline.deinit(self.ctx.gpa);
+
     self.ui.deinit();
     self.ctx.deinit();
 }
@@ -74,13 +76,17 @@ pub fn deinit(self: *App) void {
 pub fn iter(self: *App) !void {
     // Handles application events
 
-    while (self.ctx.events.pop()) |event|
+    while (self.ctx.receive()) |event|
         switch (event) {
-            .timeline_selected_section_changed => |coords| {
+            .timeline_section_selected => |coords| {
                 self.piano_roll.switchPattern(self.ctx.edit
                     .channels.items[coords.channel_index]
                     .sections.items[coords.section_index]
                     .data.melody.pattern_id);
+            },
+
+            .timeline_section_deselected => {
+                self.piano_roll.switchPattern(null);
             },
         };
 
@@ -92,7 +98,7 @@ pub fn iter(self: *App) !void {
 
     const piano_roll_rect, const timeline_rect = rect.split(.y, @divTrunc(rect.h * 2, 3));
     self.piano_roll.draw(&self.ui, self.ctx, piano_roll_rect);
-    self.timeline.draw(&self.ui, self.ctx, timeline_rect);
+    self.timeline.draw(&self.ui, &self.ctx, timeline_rect);
 
     try self.ui.flush();
 }

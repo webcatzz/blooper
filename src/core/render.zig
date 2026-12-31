@@ -538,6 +538,7 @@ pub const Sprite = enum {
     icon_add,
 
     section,
+    section_hover,
     timeline_ticks,
     piano_key_black,
     piano_key_white,
@@ -688,6 +689,7 @@ pub const Dither = enum(u4) {
     quarter_full = 0b1000,
     half = 0b1001,
     quarter_empty = 0b1101,
+    /// No dithering is applied.
     full = 0b1111,
 };
 

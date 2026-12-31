@@ -6,7 +6,7 @@ const std = @import("std");
 /// The current track.
 edit: Edit,
 /// Application events waiting to be processed.
-events: std.ArrayList(Event) = .empty,
+events: std.Deque(Event) = .empty,
 /// If `true`, `synth` is playing the track in `edit`.
 is_synth_playing: bool = false,
 
@@ -14,7 +14,8 @@ gpa: std.mem.Allocator,
 
 /// An application event.
 const Event = union(enum) {
-    timeline_selected_section_changed: Edit.Section.Coords,
+    timeline_section_selected: Edit.Section.Coords,
+    timeline_section_deselected,
 };
 
 /// Returns a new context.
@@ -23,6 +24,8 @@ const Event = union(enum) {
 pub fn init(gpa: std.mem.Allocator) !@This() {
     var edit: Edit = try .init(gpa);
     errdefer edit.deinit();
+
+    _ = try edit.insertChannel(0, .{});
 
     return .{
         .edit = edit,
@@ -38,7 +41,12 @@ pub fn deinit(self: *@This()) void {
     self.edit.deinit();
 }
 
-/// Emits the given event.
-pub fn emit(self: *@This(), event: Event) !void {
-    try self.events.append(self.gpa, event);
+/// Queues `event` to be received.
+pub fn notify(self: *@This(), event: Event) !void {
+    try self.events.pushBack(self.gpa, event);
+}
+
+/// Returns the next queued event, or `null`.
+pub fn receive(self: *@This()) ?Event {
+    return self.events.popFront();
 }

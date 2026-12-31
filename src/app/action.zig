@@ -127,7 +127,7 @@ pub const State = struct {
     }
 
     /// Returns `true` if the given modifiers are all pressed.
-    fn areModifiersPressed(self: State, modifiers: Modifiers) bool {
+    pub fn areModifiersPressed(self: State, modifiers: Modifiers) bool {
         return (!modifiers.shift or self.pressed_buttons.contains(.key_lshift) or self.pressed_buttons.contains(.key_rshift)) and
             (!modifiers.ctrl or self.pressed_buttons.contains(.key_lctrl) or self.pressed_buttons.contains(.key_rctrl)) and
             (!modifiers.alt or self.pressed_buttons.contains(.key_lalt) or self.pressed_buttons.contains(.key_ralt)) and

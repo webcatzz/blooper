@@ -159,7 +159,6 @@ pub fn insertSection(self: *Edit, channel_index: u16, first_tick: u64, last_tick
 
     const index = sectionPartitionPoint(channel.sections.items, first_tick);
     try channel.sections.insert(self.gpa, index, .{ .first_tick = first_tick, .last_tick = last_tick, .data = data });
-
     return index;
 }
 
@@ -183,11 +182,7 @@ pub fn removeSection(self: *Edit, channel_index: u16, section_index: u16) void {
 /// start at `first_tick`. Returns the new index of the section.
 pub fn moveSection(self: *Edit, channel_index: u16, section_index: u16, first_tick: u64) u16 {
     const sections = self.channels.items[channel_index].sections.items;
-
-    var new_index = sectionPartitionPoint(sections, first_tick);
-    if (new_index > section_index) new_index -= 1;
-    reorder(Section, sections, section_index, new_index);
-
+    const new_index = reorderSection(sections, section_index, first_tick);
     sections[new_index].last_tick = first_tick + sections[new_index].duration();
     sections[new_index].first_tick = first_tick;
     return new_index;
@@ -195,21 +190,24 @@ pub fn moveSection(self: *Edit, channel_index: u16, section_index: u16, first_ti
 
 /// Moves the start of the section at `section_index` in the channel at
 /// `channel_index` to `first_tick`. Returns the new index of the section.
+///
+/// Asserts `first_tick` is before or equal to the section's last tick.
 pub fn resizeSectionStart(self: *Edit, channel_index: u16, section_index: u16, first_tick: u64) u16 {
     const sections = self.channels.items[channel_index].sections.items;
-
-    var new_index = sectionPartitionPoint(sections, first_tick);
-    if (new_index > section_index) new_index -= 1;
-    reorder(Section, sections, section_index, new_index);
-
+    std.debug.assert(first_tick <= sections[section_index].last_tick);
+    const new_index = reorderSection(sections, section_index, first_tick);
     sections[new_index].first_tick = first_tick;
     return new_index;
 }
 
 /// Moves the end of the section at `section_index` in the channel at
 /// `channel_index` to `last_tick`.
+///
+/// Asserts `last_tick` is after or equal to the section's first tick.
 pub fn resizeSectionEnd(self: *Edit, channel_index: u16, section_index: u16, last_tick: u64) void {
-    self.channels.items[channel_index].sections.items[section_index].last_tick = last_tick;
+    const section = &self.channels.items[channel_index].sections.items[section_index];
+    std.debug.assert(section.first_tick <= last_tick);
+    section.last_tick = last_tick;
 }
 
 /// Inserts `note` into the pattern associated with `pattern_id` and returns its
@@ -219,9 +217,9 @@ pub fn insertNote(self: *Edit, pattern_id: Pattern.Id, note: Note) !u16 {
     if (notes.items.len >= std.math.maxInt(u16))
         return error.IndexOverflow;
 
-    const index = std.sort.partitionPoint(Note, notes.items, note.first_tick, doesNoteStartBefore);
+    const index = notePartitionPoint(notes.items, note.first_tick);
     try notes.insert(self.gpa, index, note);
-    return @intCast(index);
+    return index;
 }
 
 /// Removes the note at `note_index` from the pattern associated with
@@ -234,11 +232,7 @@ pub fn removeNote(self: *Edit, pattern_id: Pattern.Id, note_index: u16) void {
 /// `first_tick` with `pitch`. Returns the new index of the note.
 pub fn moveNote(self: *Edit, pattern_id: Pattern.Id, note_index: u16, first_tick: u16, pitch: u7) u16 {
     const notes = self.patterns.constPtr(pattern_id).notes.items;
-
-    var new_index = notePartitionPoint(notes, first_tick);
-    if (new_index > note_index) new_index -= 1;
-    reorder(Note, notes, note_index, new_index);
-
+    const new_index = reorderNote(notes, note_index, first_tick);
     notes[new_index].last_tick = first_tick + notes[new_index].duration();
     notes[new_index].first_tick = first_tick;
     notes[new_index].pitch = pitch;
@@ -247,21 +241,24 @@ pub fn moveNote(self: *Edit, pattern_id: Pattern.Id, note_index: u16, first_tick
 
 /// Moves the start of the note at `note_index` in the pattern associated with
 /// `pattern_id` to `first_tick`. Returns the new index of the note.
+///
+/// Asserts `first_tick` is before or equal to the section's last tick.
 pub fn resizeNoteStart(self: *Edit, pattern_id: Pattern.Id, note_index: u16, first_tick: u16) u16 {
     const notes = self.patterns.constPtr(pattern_id).notes.items;
-
-    var new_index = notePartitionPoint(notes, first_tick);
-    if (new_index > note_index) new_index -= 1;
-    reorder(Note, notes, note_index, new_index);
-
+    std.debug.assert(first_tick <= notes[note_index].last_tick);
+    const new_index = reorderNote(notes, note_index, first_tick);
     notes[new_index].first_tick = first_tick;
     return new_index;
 }
 
 /// Moves the end of the note at `note_index` in the pattern associated with
 /// `pattern_id` to `last_tick`.
+///
+/// Asserts `last_tick` is after or equal to the section's first tick.
 pub fn resizeNoteEnd(self: *Edit, pattern_id: Pattern.Id, note_index: u16, last_tick: u16) void {
-    self.patterns.constPtr(pattern_id).notes.items[note_index].last_tick = last_tick;
+    const note = &self.patterns.constPtr(pattern_id).notes.items[note_index];
+    std.debug.assert(note.first_tick <= last_tick);
+    note.last_tick = last_tick;
 }
 
 // Compilation
@@ -341,17 +338,67 @@ fn areSectionsSorted(sections: []const Section) bool {
     }.lessThan);
 }
 
-/// Moves the item at `source_index` in `buf` to `dest_index`, preserving the
-/// order of other items.
-fn reorder(T: type, buf: []T, source_index: usize, dest_index: usize) void {
-    std.debug.assert(source_index < buf.len);
-    std.debug.assert(dest_index < buf.len);
-    const item = buf[source_index];
-    if (dest_index < source_index)
-        @memmove(buf[dest_index + 1 .. source_index + 1], buf[dest_index..source_index])
-    else if (source_index < dest_index)
-        @memmove(buf[source_index..dest_index], buf[source_index + 1 .. dest_index + 1]);
-    buf[dest_index] = item;
+/// Reorders the note at `index` in `notes` such that `notes` would remain
+/// sorted if the note started with `first_tick`, and returns its new index.
+///
+/// Note that the note itself is not modified, and that `notes` may become
+/// unsorted as a result of calling this function.
+fn reorderNote(notes: []Note, index: u16, first_tick: u16) u16 {
+    switch (std.math.order(first_tick, notes[index].first_tick)) {
+        .lt => {
+            const new_index = notePartitionPoint(notes[0..index], first_tick);
+            rotateOneRight(Note, notes[new_index..index]);
+            return new_index;
+        },
+
+        .gt => {
+            const new_index = notePartitionPoint(notes[index + 1 ..], first_tick) + index -| 1;
+            rotateOneLeft(Note, notes[index..new_index]);
+            return new_index;
+        },
+
+        .eq => return index,
+    }
+}
+
+/// Reorders the section at `index` in `sections` such that `sections` would
+/// remain sorted if the section started with `first_tick`, and returns its new
+/// index.
+///
+/// Note that the section itself is not modified, and that `sections` may become
+/// unsorted as a result of calling this function.
+fn reorderSection(sections: []Section, index: u16, first_tick: u64) u16 {
+    switch (std.math.order(first_tick, sections[index].first_tick)) {
+        .lt => {
+            const new_index = sectionPartitionPoint(sections[0..index], first_tick);
+            rotateOneRight(Section, sections[new_index..index]);
+            return new_index;
+        },
+
+        .gt => {
+            const new_index = sectionPartitionPoint(sections[index + 1 ..], first_tick) + index;
+            rotateOneLeft(Section, sections[index..new_index]);
+            return new_index;
+        },
+
+        .eq => return index,
+    }
+}
+
+/// Moves all items in `buf` one to the left, wrapping the first element around.
+fn rotateOneLeft(T: type, buf: []T) void {
+    if (buf.len == 0) return;
+    const item = buf[0];
+    @memmove(buf[0 .. buf.len - 1], buf[1..]);
+    buf[buf.len - 1] = item;
+}
+
+/// Moves all items in `buf` one to the right, wrapping the last element around.
+fn rotateOneRight(T: type, buf: []T) void {
+    if (buf.len == 0) return;
+    const item = buf[buf.len - 1];
+    @memmove(buf[1..], buf[0 .. buf.len - 1]);
+    buf[0] = item;
 }
 
 // Tests
