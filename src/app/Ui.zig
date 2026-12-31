@@ -57,7 +57,7 @@ const InputCallback = struct {
     ctx: *anyopaque,
     /// A pointer to the callback implementation. `ctx` is passed as its first
     /// argument.
-    f: *const fn (*anyopaque, action.State, *Ctx, math.Rect(i32)) error{ IndexOverflow, OutOfMemory }!void,
+    f: *const fn (*anyopaque, action.State, *Ctx, math.Rect(i32)) anyerror!void,
 
     /// A no-op callback.
     pub const noop: InputCallback = .wrap(struct {
@@ -65,7 +65,7 @@ const InputCallback = struct {
     }.noop);
 
     /// Wraps the given function in a callback, without external context.
-    pub fn wrap(f: fn (*void, action.State, *Ctx, math.Rect(i32)) error{ IndexOverflow, OutOfMemory }!void) InputCallback {
+    pub fn wrap(f: fn (*void, action.State, *Ctx, math.Rect(i32)) anyerror!void) InputCallback {
         return .{
             .ctx = undefined,
             .f = &struct {
@@ -77,7 +77,7 @@ const InputCallback = struct {
     }
 
     /// Wraps the given context and function in a callback.
-    pub fn with(ctx: anytype, f: fn (@TypeOf(ctx), action.State, *Ctx, math.Rect(i32)) error{ IndexOverflow, OutOfMemory }!void) InputCallback {
+    pub fn with(ctx: anytype, f: fn (@TypeOf(ctx), action.State, *Ctx, math.Rect(i32)) anyerror!void) InputCallback {
         return .{
             .ctx = ctx,
             .f = &struct {
