@@ -75,7 +75,7 @@ fn heightFromPitch(pitch: u7) i32 {
 }
 
 /// Displays the pattern with `id` in the piano roll.
-pub fn switchPattern(self: *PianoRoll, id: Edit.Pattern.Id) void {
+pub fn switchPattern(self: *PianoRoll, id: ?Edit.Pattern.Id) void {
     if (self.pattern_id == id) return;
     self.pattern_id = id;
     self.selection = .none;
