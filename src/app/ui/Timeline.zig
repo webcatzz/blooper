@@ -323,6 +323,8 @@ pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.R
                 }
             else if (input.wasJustDeactivated(.accept))
                 try self.applyPendingChange(ctx)
+            else if (input.wasJustActivated(.cancel))
+                try self.clearSelection(ctx)
             else if (input.wasJustActivated(.remove)) {
                 for (self.selected_sections.items) |coords|
                     ctx.edit.removeSection(coords.channel_index, coords.section_index);
