@@ -235,8 +235,9 @@ pub fn respond(ui: *Ui, ctx: *Ctx) !void {
     try ui.reportIfFailed();
 
     const rects: []math.Rect(i32) = ui.input_regions.items(.rect);
-    var i = rects.len - 1;
-    while (true) {
+    var i = rects.len;
+    while (i > 0) {
+        i -= 1;
         if (ui.isHovered(rects[i])) {
             const options: InputOptions = ui.input_regions.items(.options)[i];
 
@@ -245,7 +246,5 @@ pub fn respond(ui: *Ui, ctx: *Ctx) !void {
             if (!options.pass_through)
                 break;
         }
-        if (i == 0) break;
-        i -= 1;
     }
 }
