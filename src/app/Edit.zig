@@ -347,13 +347,13 @@ fn reorderNote(notes: []Note, index: u16, first_tick: u16) u16 {
     switch (std.math.order(first_tick, notes[index].first_tick)) {
         .lt => {
             const new_index = notePartitionPoint(notes[0..index], first_tick);
-            rotateOneRight(Note, notes[new_index..index]);
+            rotateOneRight(Note, notes[new_index .. index + 1]);
             return new_index;
         },
 
         .gt => {
-            const new_index = notePartitionPoint(notes[index + 1 ..], first_tick) + index -| 1;
-            rotateOneLeft(Note, notes[index..new_index]);
+            const new_index = index + notePartitionPoint(notes[index + 1 ..], first_tick);
+            rotateOneLeft(Note, notes[index .. new_index + 1]);
             return new_index;
         },
 
@@ -371,13 +371,13 @@ fn reorderSection(sections: []Section, index: u16, first_tick: u64) u16 {
     switch (std.math.order(first_tick, sections[index].first_tick)) {
         .lt => {
             const new_index = sectionPartitionPoint(sections[0..index], first_tick);
-            rotateOneRight(Section, sections[new_index..index]);
+            rotateOneRight(Section, sections[new_index .. index + 1]);
             return new_index;
         },
 
         .gt => {
-            const new_index = sectionPartitionPoint(sections[index + 1 ..], first_tick) + index;
-            rotateOneLeft(Section, sections[index..new_index]);
+            const new_index = index + sectionPartitionPoint(sections[index + 1 ..], first_tick);
+            rotateOneLeft(Section, sections[index .. new_index + 1]);
             return new_index;
         },
 
