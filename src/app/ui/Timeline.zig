@@ -16,10 +16,10 @@ scroll: math.Vec2(f32) = .zero,
 /// The width of the timeline's skeleton.
 skeleton_width: i32 = 50,
 
-/// The currently selected sections.
+/// Coordinates of currently selected sections.
 selected_sections: std.ArrayList(Edit.Section.Coords) = .empty,
-/// The currently pending change.
-pending_change: Change = .none,
+/// Pending drag action.
+pending_drag: DragAction = .{},
 
 /// The width used to represent a tick, in pixels.
 const tick_width = 0.5;
@@ -30,22 +30,19 @@ const channel_height = 10;
 const section_edge_width = 2;
 const top_bar_height = 10;
 
-/// An atomic change that may be applied to one or many sections.
-const Change = union(enum) {
-    none,
-    insert: struct { initial_tick: u64, final_tick: u64, channel_index: u16 },
-    move: Options,
-    resize_start: Options,
-    resize_end: Options,
+/// Coordinates in the timeline.
+const Coords = struct { channel_index: u16, tick: u64 };
 
-    const Options = struct {
-        initial_tick: u64,
-        final_tick: u64,
+/// An action performed by a dragging gesture.
+const DragAction = struct {
+    action: enum { none, insert, move, resize_start, resize_end } = .none,
+    initial_tick: u64 = undefined,
+    final_tick: u64 = undefined,
+    channel_index: u16 = undefined,
 
-        pub fn at(tick: u64) Options {
-            return .{ .initial_tick = tick, .final_tick = tick };
-        }
-    };
+    fn tickOffset(self: DragAction) i65 {
+        return @as(i65, self.final_tick) - @as(i65, self.initial_tick);
+    }
 };
 
 /// Deinitializes the timeline.
@@ -150,7 +147,7 @@ fn drawBody(self: *const Timeline, ui: *Ui, ctx: *const Ctx, rect: math.Rect(i32
 
     const content_offset = main_rect.offset().sub(scroll);
     drawSelection(ui, self.selected_sections.items, &ctx.edit, content_offset);
-    drawPendingChange(ui, self.pending_change, self.selected_sections.items, &ctx.edit, content_offset);
+    drawPendingDrag(ui, &self.pending_drag, self.selected_sections.items, &ctx.edit, content_offset);
 
     ui.unclip();
 }
@@ -254,48 +251,48 @@ fn drawSelection(ui: *Ui, selected_sections: []const Edit.Section.Coords, edit: 
     }
 }
 
-/// Draws currently pending changes.
-fn drawPendingChange(ui: *Ui, pending_change: Change, selected_sections: []const Edit.Section.Coords, edit: *const Edit, offset: math.Vec2(i32)) void {
+/// Draws a pending drag action.
+fn drawPendingDrag(ui: *Ui, drag: *const DragAction, selected_sections: []const Edit.Section.Coords, edit: *const Edit, offset: math.Vec2(i32)) void {
     ui.queue.setDither(.half);
 
-    switch (pending_change) {
+    switch (drag.action) {
         .none => {},
 
-        .insert => |options| {
+        .insert => {
             ui.queue.drawSprite9Patch(.section_hover, .{
-                .x = widthFromTicks(options.initial_tick) + offset.x,
-                .y = heightFromChannelCount(options.channel_index) + offset.y,
-                .w = widthFromTicks(options.final_tick -| options.initial_tick),
+                .x = widthFromTicks(drag.initial_tick) + offset.x,
+                .y = heightFromChannelCount(drag.channel_index) + offset.y,
+                .w = widthFromTicks(drag.final_tick -| drag.initial_tick),
                 .h = channel_height,
             });
         },
 
-        .move => |options| for (selected_sections) |coords| {
+        .move => for (selected_sections) |coords| {
             const section = edit.channels.items[coords.channel_index].sections.items[coords.section_index];
             ui.queue.drawSprite9Patch(.section_hover, .{
-                .x = widthFromTicks(section.first_tick + options.final_tick -| options.initial_tick) + offset.x,
+                .x = widthFromTicks(@max(0, section.first_tick + drag.tickOffset())) + offset.x,
                 .y = heightFromChannelCount(coords.channel_index) + offset.y,
                 .w = widthFromTicks(section.duration()),
                 .h = channel_height,
             });
         },
 
-        .resize_start => |options| for (selected_sections) |coords| {
+        .resize_start => for (selected_sections) |coords| {
             const section = edit.channels.items[coords.channel_index].sections.items[coords.section_index];
             ui.queue.drawSprite9Patch(.section_hover, .{
-                .x = widthFromTicks(section.first_tick + options.final_tick -| options.initial_tick) + offset.x,
+                .x = widthFromTicks(@max(0, section.first_tick + drag.tickOffset())) + offset.x,
                 .y = heightFromChannelCount(coords.channel_index) + offset.y,
-                .w = widthFromTicks(section.duration() + options.initial_tick -| options.final_tick),
+                .w = widthFromTicks(@max(0, section.duration() - drag.tickOffset())),
                 .h = channel_height,
             });
         },
 
-        .resize_end => |options| for (selected_sections) |coords| {
+        .resize_end => for (selected_sections) |coords| {
             const section = edit.channels.items[coords.channel_index].sections.items[coords.section_index];
             ui.queue.drawSprite9Patch(.section_hover, .{
                 .x = widthFromTicks(section.first_tick) + offset.x,
                 .y = heightFromChannelCount(coords.channel_index) + offset.y,
-                .w = widthFromTicks(section.duration() + options.final_tick -| options.initial_tick),
+                .w = widthFromTicks(@max(0, section.duration() + drag.tickOffset())),
                 .h = channel_height,
             });
         },
@@ -310,31 +307,30 @@ fn drawPendingChange(ui: *Ui, pending_change: Change, selected_sections: []const
 pub fn respondBody(self: *Timeline, input: action.State, ctx: *Ctx, rect: math.Rect(i32)) !void {
     switch (input.last_event) {
         .button => {
-            if (input.wasJustActivated(.accept))
-                switch (pickTarget(&ctx.edit, input.cursor_pos.sub(rect.offset()).add(self.scroll.trunc(i32)))) {
+            if (input.wasJustActivated(.accept)) {
+                const tick = ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x)));
+                const channel_index = channelCountFromHeight(input.cursor_pos.y - rect.y + @as(i32, @trunc(self.scroll.y)));
+                switch (pickTarget(&ctx.edit, .{ .channel_index = channel_index, .tick = tick })) {
                     .none, .channel => try self.clearSelection(ctx),
 
                     .section, .section_start, .section_end => |coords| {
-                        if (input.areModifiersPressed(.{ .shift = true }))
-                            try self.selectSectionMultiple(ctx, coords)
-                        else
-                            try self.selectSectionUnique(ctx, coords);
+                        try self.selectSectionUnique(ctx, coords);
                     },
                 }
-            else if (input.wasJustDeactivated(.accept))
-                try self.applyPendingChange(ctx)
+            } else if (input.wasJustDeactivated(.accept))
+                try self.applyPendingDrag(ctx)
             else if (input.wasJustActivated(.cancel))
                 try self.clearSelection(ctx)
-            else if (input.wasJustActivated(.remove)) {
-                for (self.selected_sections.items) |coords|
-                    ctx.edit.removeSection(coords.channel_index, coords.section_index);
-                try self.clearSelection(ctx);
-            }
+            else if (input.wasJustActivated(.remove))
+                try self.removeSelection(ctx);
         },
 
         .cursor => {
-            if (input.isActive(.accept))
-                updatePendingChange(&self.pending_change, &ctx.edit, input.cursor_pos.sub(rect.offset()).add(self.scroll.trunc(i32)));
+            if (input.isActive(.accept)) {
+                const tick = ticksFromWidth(input.cursor_pos.x - rect.x + @as(i32, @trunc(self.scroll.x)));
+                const channel_index = channelCountFromHeight(input.cursor_pos.y - rect.y + @as(i32, @trunc(self.scroll.y)));
+                updateDrag(&self.pending_drag, &ctx.edit, .{ .channel_index = channel_index, .tick = tick });
+            }
         },
 
         .scroll => |event| {
@@ -400,30 +396,28 @@ fn visibleChannelRange(height: i32, y_scroll: i32, max_i: u16) struct { u16, u16
 
 // Cursor picking
 
-/// Returns the cursor target at the `offset`.
-fn pickTarget(track: *const Edit, offset: math.Vec2(i32)) union(enum) {
+/// Returns the cursor target at `coords`.
+fn pickTarget(track: *const Edit, coords: Coords) union(enum) {
     none,
     channel: struct { channel_index: u16, tick: u64 },
     section: Edit.Section.Coords,
     section_start: Edit.Section.Coords,
     section_end: Edit.Section.Coords,
 } {
-    const tick = ticksFromWidth(offset.x);
-    const channel_index = channelCountFromHeight(offset.y);
-    if (channel_index >= track.channels.items.len)
+    if (coords.channel_index >= track.channels.items.len)
         return .none;
 
-    const channel = track.channels.items[channel_index];
+    const channel = track.channels.items[coords.channel_index];
     for (channel.sections.items, 0..) |section, section_index|
-        if (section.first_tick <= tick and section.last_tick >= tick)
-            return if (tick - section.first_tick < section_edge_width / tick_width)
-                .{ .section_start = .{ .channel_index = channel_index, .section_index = @intCast(section_index) } }
-            else if (section.last_tick - tick < section_edge_width / tick_width)
-                .{ .section_end = .{ .channel_index = channel_index, .section_index = @intCast(section_index) } }
+        if (section.first_tick <= coords.tick and section.last_tick >= coords.tick)
+            return if (coords.tick - section.first_tick < section_edge_width / tick_width)
+                .{ .section_start = .{ .channel_index = coords.channel_index, .section_index = @intCast(section_index) } }
+            else if (section.last_tick - coords.tick < section_edge_width / tick_width)
+                .{ .section_end = .{ .channel_index = coords.channel_index, .section_index = @intCast(section_index) } }
             else
-                .{ .section = .{ .channel_index = channel_index, .section_index = @intCast(section_index) } };
+                .{ .section = .{ .channel_index = coords.channel_index, .section_index = @intCast(section_index) } };
 
-    return .{ .channel = .{ .channel_index = channel_index, .tick = tick } };
+    return .{ .channel = .{ .channel_index = coords.channel_index, .tick = coords.tick } };
 }
 
 // Selection
@@ -436,16 +430,6 @@ fn selectSectionUnique(self: *Timeline, ctx: *Ctx, coords: Edit.Section.Coords) 
     try ctx.notify(.{ .timeline_section_selected = coords });
 }
 
-/// Adds the section at `coords` to the current selection.
-fn selectSectionMultiple(self: *Timeline, ctx: *Ctx, coords: Edit.Section.Coords) !void {
-    for (self.selected_sections.items) |selected_coords|
-        if (std.meta.eql(selected_coords, coords))
-            return;
-    try self.selected_sections.append(ctx.gpa, coords);
-
-    try self.notifyCtxAboutSelection(ctx);
-}
-
 /// Removes the section at `coords` from the current selection.
 fn deselectSection(self: *Timeline, ctx: *Ctx, coords: Edit.Section.Coords) !void {
     for (self.selected_sections.items, 0..) |selected_coords, i|
@@ -454,7 +438,7 @@ fn deselectSection(self: *Timeline, ctx: *Ctx, coords: Edit.Section.Coords) !voi
             break;
         };
 
-    try self.notifyCtxAboutSelection(ctx);
+    try ctx.notify(.timeline_section_deselected);
 }
 
 /// Clears all currently selected sections.
@@ -463,81 +447,80 @@ fn clearSelection(self: *Timeline, ctx: *Ctx) !void {
     try ctx.notify(.timeline_section_deselected);
 }
 
-/// Notifies the context about the currently selected sections.
-fn notifyCtxAboutSelection(self: *const Timeline, ctx: *Ctx) !void {
-    try ctx.notify(
-        if (self.selected_sections.items.len == 1)
-            .{ .timeline_section_selected = self.selected_sections.items[0] }
-        else
-            .timeline_section_deselected,
-    );
+/// Removes all currently selected sections.
+fn removeSelection(self: *Timeline, ctx: *Ctx) !void {
+    std.mem.sortUnstable(Edit.Section.Coords, self.selected_sections.items, {}, struct {
+        fn lessThan(_: void, a: Edit.Section.Coords, b: Edit.Section.Coords) bool {
+            return a.channel_index > b.channel_index and a.section_index > b.section_index;
+        }
+    }.lessThan);
+    for (self.selected_sections.items) |coords|
+        ctx.edit.removeSection(coords.channel_index, coords.section_index);
+    try self.clearSelection(ctx);
 }
 
-// Pending changes
+// Pending drag
 
-/// Updates `change` as if the cursor had moved to `offset`.
-fn updatePendingChange(change: *Change, edit: *const Edit, offset: math.Vec2(i32)) void {
-    switch (change.*) {
+/// Updates `drag` as if the cursor had moved to `offset`.
+fn updateDrag(drag: *DragAction, edit: *const Edit, coords: Coords) void {
+    switch (drag.action) {
         .none => {
-            switch (pickTarget(edit, offset)) {
-                .channel => |options| change.* = .{
-                    .insert = .{
-                        .initial_tick = options.tick,
-                        .final_tick = options.tick,
-                        .channel_index = options.channel_index,
-                    },
-                },
-
-                .section => change.* = .{
-                    .move = .at(ticksFromWidth(offset.x)),
-                },
-
-                .section_start => change.* = .{
-                    .resize_start = .at(ticksFromWidth(offset.x)),
-                },
-
-                .section_end => change.* = .{
-                    .resize_end = .at(ticksFromWidth(offset.x)),
-                },
-
-                .none => {},
-            }
+            drag.initial_tick = coords.tick;
+            drag.final_tick = coords.tick;
+            drag.channel_index = coords.channel_index;
+            drag.action = switch (pickTarget(edit, coords)) {
+                .none => return,
+                .channel => .insert,
+                .section => .move,
+                .section_start => .resize_start,
+                .section_end => .resize_end,
+            };
         },
 
-        .insert => |*options| {
-            options.final_tick = ticksFromWidth(offset.x);
-        },
-
-        .move, .resize_start, .resize_end => |*options| {
-            options.final_tick = ticksFromWidth(offset.x);
-        },
+        else => drag.final_tick = coords.tick,
     }
 }
 
-/// Applies the currently pending change.
-fn applyPendingChange(self: *Timeline, ctx: *Ctx) !void {
-    switch (self.pending_change) {
+/// Applies the currently pending drag action.
+fn applyPendingDrag(self: *Timeline, ctx: *Ctx) !void {
+    switch (self.pending_drag.action) {
         .none => {},
 
-        .insert => |options| {
-            const section_index = try ctx.edit.insertSection(options.channel_index, options.initial_tick, @max(options.initial_tick, options.final_tick));
-            try self.selectSectionUnique(ctx, .{ .channel_index = options.channel_index, .section_index = section_index });
+        .insert => {
+            const section_index = try ctx.edit.insertSection(
+                self.pending_drag.channel_index,
+                self.pending_drag.initial_tick,
+                @max(self.pending_drag.initial_tick, self.pending_drag.final_tick),
+            );
+            try self.selectSectionUnique(ctx, .{ .channel_index = self.pending_drag.channel_index, .section_index = section_index });
         },
 
-        .move => |options| for (self.selected_sections.items) |*coords| {
+        .move => for (self.selected_sections.items) |*coords| {
             const section = &ctx.edit.channels.items[coords.channel_index].sections.items[coords.section_index];
-            coords.section_index = ctx.edit.moveSection(coords.channel_index, coords.section_index, section.first_tick + options.final_tick -| options.initial_tick);
+            coords.section_index = ctx.edit.moveSection(
+                coords.channel_index,
+                coords.section_index,
+                @max(0, section.first_tick + self.pending_drag.tickOffset()),
+            );
         },
 
-        .resize_start => |options| for (self.selected_sections.items) |*coords| {
+        .resize_start => for (self.selected_sections.items) |*coords| {
             const section = &ctx.edit.channels.items[coords.channel_index].sections.items[coords.section_index];
-            coords.section_index = ctx.edit.resizeSectionStart(coords.channel_index, coords.section_index, @min(section.first_tick + options.final_tick -| options.initial_tick, section.last_tick));
+            coords.section_index = ctx.edit.resizeSectionStart(
+                coords.channel_index,
+                coords.section_index,
+                @max(0, @min(section.first_tick + self.pending_drag.tickOffset(), section.last_tick)),
+            );
         },
 
-        .resize_end => |options| for (self.selected_sections.items) |coords| {
+        .resize_end => for (self.selected_sections.items) |coords| {
             const section = &ctx.edit.channels.items[coords.channel_index].sections.items[coords.section_index];
-            ctx.edit.resizeSectionEnd(coords.channel_index, coords.section_index, @max(section.last_tick + options.final_tick -| options.initial_tick, section.first_tick));
+            ctx.edit.resizeSectionEnd(
+                coords.channel_index,
+                coords.section_index,
+                @max(section.last_tick + self.pending_drag.tickOffset(), section.first_tick),
+            );
         },
     }
-    self.pending_change = .none;
+    self.pending_drag.action = .none;
 }

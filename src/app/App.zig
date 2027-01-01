@@ -67,6 +67,7 @@ pub fn deinit(self: *App) void {
     self.synth.deinit(self.ctx.gpa);
 
     self.timeline.deinit(self.ctx.gpa);
+    self.piano_roll.deinit(self.ctx.gpa);
 
     self.ui.deinit();
     self.ctx.deinit();
@@ -97,7 +98,7 @@ pub fn iter(self: *App) !void {
     self.ui.clear();
 
     const piano_roll_rect, const timeline_rect = rect.split(.y, @divTrunc(rect.h * 2, 3));
-    self.piano_roll.draw(&self.ui, self.ctx, piano_roll_rect);
+    self.piano_roll.draw(&self.ui, &self.ctx, piano_roll_rect);
     self.timeline.draw(&self.ui, &self.ctx, timeline_rect);
 
     try self.ui.flush();
